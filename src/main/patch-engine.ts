@@ -151,10 +151,8 @@ export function applyGroup(text: string, group: NormalizedGroup, file: string): 
 }
 
 const FALLBACK: Record<HookType, (args: string[]) => string> = {
-  action: () => 'undefined',
+  action: () => '[]',
   filter: args => args[0] ?? 'undefined',
-  first: () => 'undefined',
-  collect: () => '[]',
   around: args => `(${args[0]})(${args.slice(1).join(',')})`,
 };
 

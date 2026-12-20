@@ -32,8 +32,14 @@ export function initPreload(deps: PreloadDeps = {}): boolean {
   contextBridge.exposeInMainWorld(BRIDGE_KEY, {
     invoke: (ch: string, ...args: unknown[]) => ipcRenderer.invoke(guard(ch), ...args),
     send: (ch: string, ...args: unknown[]) => ipcRenderer.send(guard(ch), ...args),
+    on: (ch: string, cb: (...args: unknown[]) => void) => {
+      const listener = (_e: unknown, ...args: unknown[]) => cb(...args);
+      ipcRenderer.on(guard(ch), listener);
+      return () => { ipcRenderer.removeListener(ch, listener); };
+    },
     log: (id: string, text: string, level?: string) => ipcRenderer.send(CH.log, String(id), String(text), level === 'warn' || level === 'error' ? level : 'info'),
     status: () => ipcRenderer.invoke(CH.status),
+    problem: (id: string, message: string) => ipcRenderer.send(CH.pageProblem, String(id), String(message)),
     readFile: (id: string, rel: string) => ipcRenderer.invoke(CH.readFile, String(id), String(rel)),
     onHookAvailability: (cb: (name: string, available: boolean, reason?: string) => void) => {
       ipcRenderer.on(CH.hookAvailability, (_e: unknown, name: string, available: boolean, reason?: string) => cb(name, available, reason));

@@ -51,10 +51,19 @@ export interface Harness {
   sendSync(channel: string, ...args: unknown[]): any;
   /** Requests a game file as the page would, through any patches. path is relative to the game folder. */
   fetch(path: string): Promise<FetchResult>;
-  /** Opens a game page in jsdom with the loader's preload. runBundle evaluates the (patched) bundle; menu adds a main menu. */
-  openPage(options?: { html?: string; menu?: boolean; runBundle?: boolean }): Promise<Page>;
+  /**
+   * Opens a game page in jsdom with the loader's preload. runBundle evaluates the (patched) bundle;
+   * menu adds a main menu; problemsDelay sets when the "Mod problems" popup checks (ms after load, default 3000).
+   */
+  openPage(options?: { html?: string; menu?: boolean; runBundle?: boolean; problemsDelay?: number }): Promise<Page>;
   log(): string;
   status(): { version: string; game: object; problems: { id: string; title: string; message: string; kind: string }[]; patches: import('../types/index').PatchStatus[]; mods: object[]; hooks: import('../types/index').HookStatus[] };
+  /** A mod's main-process exports (what its start() returned), or null. */
+  exports(id: string): any;
+  /** Changes a setting as the Mod options window does; resolves with the stored value. */
+  setConfig(id: string, key: string, value: unknown): Promise<unknown>;
+  /** Presses an action button as the Mod options window does; resolves with { ok, message }. */
+  runAction(id: string, key: string): Promise<{ ok: boolean; message?: string }>;
   quit(): void;
   close(): void;
 }

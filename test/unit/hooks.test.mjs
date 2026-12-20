@@ -16,16 +16,14 @@ test('filter passes the value along and keeps it when a handler returns undefine
   assert.equal(reg.call('filter', 'x', [1, 10]), 20);
 });
 
-test('first returns the first non-null result, collect gathers and spreads arrays', () => {
+test('action gathers the handler results into one array, leaving out empty ones', () => {
   const { reg } = registry();
-  reg.on('a', 'f', () => null);
-  reg.on('b', 'f', () => 'b');
-  reg.on('c', 'f', () => 'c');
-  assert.equal(reg.call('first', 'f', []), 'b');
   reg.on('a', 'c', () => ['1', '2']);
   reg.on('b', 'c', () => undefined);
   reg.on('c', 'c', () => '3');
-  assert.deepEqual(reg.call('collect', 'c', []), ['1', '2', '3']);
+  reg.on('d', 'c', () => null);
+  reg.on('e', 'c', () => false);
+  assert.deepEqual(reg.call('action', 'c', []), ['1', '2', '3']);
 });
 
 test('a throwing handler is reported and skipped', () => {

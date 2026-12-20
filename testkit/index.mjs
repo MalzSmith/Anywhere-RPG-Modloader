@@ -170,6 +170,9 @@ export async function createHarness(options = {}) {
     openPage: (pageOptions = {}) => openPage(harness, ml, pages, pageOptions),
     log: () => fs.readFileSync(path.join(userData, 'modloader.log'), 'utf8'),
     status: () => loader.status(),
+    exports: id => loader.mods.get(id),
+    setConfig: (id, key, value) => invoke('modloader:config:set', id, key, value),
+    runAction: (id, key) => invoke('modloader:config:action', id, key),
     quit: () => electron.app.quit(),
     close() {
       for (const p of pages) p.close();
@@ -204,6 +207,7 @@ async function openPage(harness, ml, pages, o) {
       invoke: (ch, ...a) => { harness.invoke.sender = wc; return harness.invoke(ch, ...a); },
       send: (ch, ...a) => harness.electron.ipcMain.emit(ch, { sender: wc, frameId: 1 }, ...clone(a)),
       on: (ch, fn) => listeners.on(ch, fn),
+      removeListener: (ch, fn) => listeners.off(ch, fn),
     },
     contextBridge: {
       exposeInMainWorld: (key, value) => { window[key] = value; },
@@ -212,14 +216,14 @@ async function openPage(harness, ml, pages, o) {
     },
     webFrame: { executeJavaScript: async code => window.eval(code) },
   };
-  // jsdom cannot import ES modules, so api.files.import runs them in Node instead: fine for
-  // modules of plain logic, but they see Node's globals, not the page's window.
-  let imports = 0;
-  window.__anywhereTestkitImport = async source => {
-    const file = path.join(harness.paths.root, `page-import-${wc.id}-${imports++}.mjs`);
-    fs.writeFileSync(file, source);
-    return import(pathToFileURL(file).href);
+  // jsdom cannot import ES modules, so api.files.import runs them in Node instead, from the
+  // mod's own folder: relative imports work, but modules see Node's globals, not the window.
+  window.__anywhereTestkitImport = async href => {
+    const rel = path.relative(harness.paths.appRoot, fileURLToPath(href)).split(path.sep).join('/');
+    if ((await harness.fetch(rel)).status !== 200) throw new Error(`cannot import ${href}`);
+    return import(pathToFileURL(path.join(harness.paths.mods, rel.replace(/^dist\/modloader\//, ''))).href);
   };
+  if (o.problemsDelay !== undefined) window.__anywhereTestkitProblemsDelay = o.problemsDelay;
   ml.initPreload({ electron: rendererElectron, location: window.location, isMainFrame: true });
 
   if (o.runBundle) {

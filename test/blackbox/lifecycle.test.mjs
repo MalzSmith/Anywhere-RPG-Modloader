@@ -41,7 +41,7 @@ test('a start() that never finishes times out; its dependents are skipped and it
   const h = await boot(t, {
     startTimeout: 100,
     mods: {
-      slow: v1({}, { 'main.js': `module.exports = { register(api) { api.ipc.wrapHandle('game:x', (e, a, next) => 'hijacked'); }, start() { return new Promise(() => {}); } };` }),
+      slow: v1({}, { 'main.js': `module.exports = { register(api) { api.ipc.wrap('game:x', (e, a, next) => 'hijacked'); }, start() { return new Promise(() => {}); } };` }),
       dependent: v1({ requires: ['slow'] }, { 'main.js': `module.exports = { start(api) { api.log('should not start'); } };` }),
     },
   });
@@ -99,19 +99,6 @@ test('mods that are not enabled are not loaded', async t => {
   assert.doesNotMatch(h.log(), /loaded!/);
 });
 
-test('legacy (0.x) mods: an async entry function\'s value becomes the exports, not the Promise', async t => {
-  const h = await boot(t, {
-    mods: {
-      old: { 'main.js': `module.exports = async function (api) { await null; return { value: 7 }; };` },
-      reader: { 'mod-info.json': { requires: ['old'] }, 'main.js': `module.exports = function (api) { api.onReady(() => setTimeout(() => api.log('old exports', JSON.stringify(api.mods.get('old'))), 20)); };` },
-    },
-  });
-  await new Promise(r => setTimeout(r, 40));
-  assert.deepEqual(problemsOf(h), []);
-  assert.match(h.log(), /old exports \{"value":7\}/);
-  assert.match(h.log(), /\[old\] WARN uses the 0\.x mod API/);
-});
-
 test('api.on ready/quit and their errors are logged, not thrown', async t => {
   const h = await boot(t, {
     mods: { m: v1({}, { 'main.js': `module.exports = api => { api.on('ready', () => api.log('ready!')); api.on('quit', async () => { throw new Error('quit failed'); }); };` }) },
@@ -127,4 +114,15 @@ test('the v1 api object is frozen', async t => {
     mods: { m: v1({}, { 'main.js': `module.exports = api => { api.log = null; api.config = null; api.log('still intact: ' + typeof api.config.get); api.exports.ok = 1; };` }) },
   });
   assert.match(h.log(), /still intact: function/);
+});
+
+test('register() must be synchronous; exports come only from what start() returns', async t => {
+  const h = await boot(t, {
+    mods: {
+      slow: v1({}, { 'main.js': `module.exports = { async register() {} };` }),
+      ok: v1({}, { 'main.js': `module.exports = { register() { return { ignored: true }; }, start: () => ({ fine: true }) };` }),
+    },
+  });
+  assert.deepEqual(problemsOf(h), ['slow: main.js failed: register() must be synchronous; do async work in start()']);
+  assert.deepEqual(h.exports('ok'), { fine: true });
 });

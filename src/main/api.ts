@@ -7,7 +7,7 @@ import type { ConfigStore } from './config.ts';
 import type { IpcPatch, Middleware } from './ipc.ts';
 import { modLogger, type Logger } from './log.ts';
 import type { ModRecord } from './index.ts';
-import { hookExpr, type FileTest, type GroupSpec } from './patch-engine.ts';
+import { hookExpr, type GroupSpec } from './patch-engine.ts';
 import type { PatchRegistry } from './patches.ts';
 import type { MainApi, Mods } from '../../types/index';
 
@@ -23,8 +23,9 @@ export interface LoaderContext {
   patches: PatchRegistry;
   config: ConfigStore;
   mods: Mods;
-  legacyLoader: Record<string, unknown>;
-  injectRenderer(id: string, code: string, label: string, api: 'v1' | 'legacy'): void;
+  injectRenderer(id: string, code: string, label: string): void;
+  /** Sends to every game page. */
+  sendToPages(channel: string, args: unknown[]): void;
   on(owner: string, event: string, fn: () => unknown): void;
 }
 
@@ -79,55 +80,18 @@ export function makeApi(ctx: LoaderContext, rec: ModRecord): MainApi {
         ctx.ipc.original.on(ch, fn);
         return () => { ctx.ipc.original.removeListener(ch, fn); };
       },
-      wrapHandle: (channel: string, mw: Middleware, options?: object) => ctx.ipc.wrap('handle', owner, channel, mw, options),
-      wrapOn: (channel: string, mw: Middleware, options?: object) => ctx.ipc.wrap('on', owner, channel, mw, options),
+      send: (name: string, ...args: unknown[]) => ctx.sendToPages(ownChannel(owner, name), args),
+      wrap: (channel: string, mw: Middleware, options?: object) => ctx.ipc.wrap(owner, channel, mw, options),
     }),
     renderer: Object.freeze({
       inject(code: string, label = 'injected') {
         if (typeof code !== 'string') throw new TypeError('renderer.inject needs the script source as a string');
-        ctx.injectRenderer(owner, code, String(label), 'v1');
+        ctx.injectRenderer(owner, code, String(label));
       },
     }),
     mods: ctx.mods,
     on: (event: 'ready' | 'quit', fn: () => unknown) => ctx.on(owner, event, fn),
-    exports: {} as Record<string, unknown>,
     unsafe: Object.freeze({ electron: ctx.electron }),
     experimental: Object.freeze({}),
   });
-}
-
-/**
- * The 0.x API, unchanged in shape, for mods whose mod-info.json has no "loader" field.
- * Deprecated: kept working through 1.x and removed in 2.0.
- */
-export function makeLegacyApi(ctx: LoaderContext, rec: ModRecord) {
-  const owner = rec.id;
-  const m = rec.manifest;
-  return {
-    id: owner,
-    dir: m.dir,
-    info: m.info,
-    modsDir: ctx.modsDir,
-    userData: ctx.userData,
-    appRoot: ctx.appRoot,
-    electron: ctx.electron,
-    loader: ctx.legacyLoader,
-    log: (...a: unknown[]) => ctx.log(owner, ...a),
-    ipc: {
-      wrapHandle(channel: string, mw: Middleware) { ctx.ipc.wrap('handle', owner, channel, mw); },
-      wrapOn(channel: string, mw: Middleware) { ctx.ipc.wrap('on', owner, channel, mw); },
-      handle(name: string, fn: (event: unknown, ...args: any[]) => unknown) { ctx.ipc.original.handle(ownChannel(owner, name), fn); },
-      on(name: string, fn: (event: unknown, ...args: any[]) => void) { ctx.ipc.original.on(ownChannel(owner, name), fn); },
-    },
-    renderer: {
-      inject(code: string, label = 'injected') { ctx.injectRenderer(owner, String(code), String(label), 'legacy'); },
-    },
-    assets: {
-      patch(test: FileTest, transform: (text: string, file: string) => unknown) { ctx.patches.legacy(owner, test, transform); },
-    },
-    onReady(fn: () => unknown) { ctx.on(owner, 'ready', fn); },
-    config: ctx.config.apiFor(owner),
-    mods: { get: ctx.mods.get, list: ctx.mods.list },
-    exports: {} as Record<string, unknown>,
-  };
 }

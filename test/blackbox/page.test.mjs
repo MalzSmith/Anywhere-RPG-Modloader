@@ -8,10 +8,10 @@ const BUNDLE = 'window.tooltipLines = function (item) { return [item.name]; };\n
 const provider = v1({ title: 'Tooltip hooks' }, {
   'main.js': `module.exports = api => {
     api.patch.group('tooltip', {
-      edits: [{ find: 'return [item.name];', replace: 'return [item.name].concat(' + api.patch.hookExpr('collect', 'tooltip.lines', 'item') + ');' }],
+      edits: [{ find: 'return [item.name];', replace: 'return [item.name].concat(' + api.patch.hookExpr('action', 'tooltip.lines', 'item') + ');' }],
     });
   };`,
-  'renderer.js': `api.hooks.define('tooltip.lines', { type: 'collect', description: 'Extra tooltip lines' });`,
+  'renderer.js': `api.hooks.define('tooltip.lines', { type: 'action', description: 'Extra tooltip lines' });`,
 });
 
 test('patched game code calls page hooks; handlers run in the requested order', async t => {
@@ -20,13 +20,13 @@ test('patched game code calls page hooks; handlers run in the requested order', 
     mods: {
       provider,
       stats: v1({ requires: ['provider'] }, { 'renderer.js': `api.hooks.on('tooltip.lines', item => 'dmg ' + item.dmg);` }),
-      price: v1({ requires: ['provider'] }, { 'renderer.js': `api.hooks.on('tooltip.lines', item => ['price 5'], { before: 'stats' });` }),
+      price: v1({ requires: ['provider'] }, { 'renderer.js': `api.hooks.on('tooltip.lines', () => 'price 5', { before: 'stats' });` }),
     },
   });
   const page = await h.openPage({ runBundle: true });
   assert.equal(page.eval('JSON.stringify(tooltipLines({ name: "Sword", dmg: 3 }))'), '["Sword","price 5","dmg 3"]');
   const status = page.eval('JSON.stringify(AnywhereModLoader.hooks.status("tooltip.lines"))');
-  assert.deepEqual(JSON.parse(status), { name: 'tooltip.lines', defined: true, owner: 'provider', type: 'collect', description: 'Extra tooltip lines', handlers: ['price', 'stats'], available: true });
+  assert.deepEqual(JSON.parse(status), { name: 'tooltip.lines', defined: true, owner: 'provider', type: 'action', description: 'Extra tooltip lines', handlers: ['price', 'stats'], available: true });
 });
 
 test('a renderer script that throws loses its handlers; dependents are skipped; the game keeps working', async t => {
@@ -40,7 +40,8 @@ test('a renderer script that throws loses its handlers; dependents are skipped; 
   });
   const page = await h.openPage({ runBundle: true });
   assert.equal(page.eval('JSON.stringify(tooltipLines({ name: "Axe" }))'), '["Axe"]');
-  assert.deepEqual(Array.from(page.loader.problems, p => `${p.id}: ${p.message}`), ['broken: renderer.js failed: oops', 'needsBroken: needs: broken (failed to load)']);
+  await page.tick(10);
+  assert.deepEqual(h.status().problems.map(p => `${p.id}: ${p.message}`), ['broken: renderer.js failed: oops', 'needsBroken: needs: broken (failed to load)']);
   assert.match(h.log(), /\[broken:renderer\] ERROR renderer.js failed/);
 });
 
@@ -54,8 +55,8 @@ test('patched code still works when the page runtime is missing', async t => {
 test('the page global cannot be replaced or modified', async t => {
   const h = await boot(t, { mods: { provider } });
   const page = await h.openPage();
-  page.eval('window.AnywhereModLoader = null; try { AnywhereModLoader.hooks.collect = null } catch {}');
-  assert.equal(page.eval('typeof AnywhereModLoader.hooks.collect'), 'function');
+  page.eval('window.AnywhereModLoader = null; try { AnywhereModLoader.hooks.filter = null } catch {}');
+  assert.equal(page.eval('typeof AnywhereModLoader.hooks.filter'), 'function');
 });
 
 test('page api: async scripts, mods.ready, exports and ipc to the own main half', async t => {
@@ -99,4 +100,39 @@ test('page api.files reads and imports the mod\'s own files, and nothing outside
   });
   const page = await h.openPage();
   assert.equal(await page.eval('window.out'), 'hi 42 blocked');
+});
+
+test('renderer.js may await at the top; main and page talk both ways over the mod\'s channels', async t => {
+  const h = await boot(t, {
+    mods: {
+      m: v1({}, {
+        'main.js': `module.exports = { register(api) { api.ipc.on('hello', (e, n) => api.ipc.send('reply', n + 1)); } };`,
+        'renderer.js': `
+          api.ipc.on('reply', n => { window.reply = n; });
+          const text = await api.files.read('note.txt');
+          api.ipc.send('hello', 41);
+          return { text };`,
+        'note.txt': 'hi',
+      }),
+    },
+  });
+  const page = await h.openPage();
+  await page.tick(30);
+  assert.equal(page.eval('window.reply'), 42);
+  assert.equal(page.eval('AnywhereModLoader.hooks.status("x").defined'), false);
+});
+
+test('mods.ready resolves with null for a mod that is not loaded, and with exports for one that is', async t => {
+  const h = await boot(t, {
+    mods: {
+      lib: v1({}, { 'renderer.js': `return { n: 1 };`, 'main.js': `module.exports = { start: () => ({ main: true }) };` }),
+      app: v1({ requires: ['lib', { id: 'absent', optional: true }] }, {
+        'renderer.js': `window.got = [await api.mods.ready('lib'), await api.mods.ready('absent'), api.mods.has('lib'), api.mods.has('absent')];`,
+      }),
+    },
+  });
+  const page = await h.openPage();
+  await page.tick(30);
+  assert.deepEqual(JSON.parse(page.eval('JSON.stringify(window.got)')), [{ n: 1 }, null, true, false]);
+  assert.deepEqual(h.exports('lib'), { main: true });
 });

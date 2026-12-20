@@ -3,34 +3,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 import type { CallMod } from '../shared/call.ts';
-import { errorMessage } from '../shared/format.ts';
-import { applyGroup, matchesFile, normalizeGroup, type FileTest, type GroupSpec, type NormalizedGroup } from './patch-engine.ts';
+import { applyGroup, matchesFile, normalizeGroup, type GroupSpec, type NormalizedGroup } from './patch-engine.ts';
 import { VERSION } from '../version.ts';
 import type { Logger } from './log.ts';
 
 export type GroupStatus = 'pending' | 'applied' | 'failed' | 'disabled';
 
 export interface GroupRecord {
-  kind: 'group';
   owner: string;
   name: string;
   group: NormalizedGroup;
   status: GroupStatus;
   reason?: string;
+  conflicts?: Conflict[];
   files: string[];
   listeners: ((status: GroupStatus, reason?: string) => void)[];
 }
 
-interface LegacyRecord {
-  kind: 'legacy';
-  owner: string;
-  test: FileTest;
-  transform: (text: string, file: string) => unknown;
-  disabled: boolean;
-  errors: string[];
-}
-
-type PatchRecord = GroupRecord | LegacyRecord;
 
 export interface PatchGroupHandle {
   readonly name: string;
@@ -41,9 +30,18 @@ export interface PatchGroupHandle {
   onChange(fn: (status: GroupStatus, reason?: string) => void): void;
 }
 
-export interface PatchStatus { owner: string; name: string; status: GroupStatus; reason?: string; files: string[]; provides: string[] }
+export interface Conflict { owner: string; name: string }
+export interface PatchStatus { owner: string; name: string; status: GroupStatus; reason?: string; conflicts?: Conflict[]; files: string[]; provides: string[] }
 
-const MIME: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
+const MIME: Record<string, string> = {
+  '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.txt': 'text/plain',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.wasm': 'application/wasm', '.woff2': 'font/woff2',
+};
+const TEXT = new Set(['.js', '.mjs', '.css', '.html', '.json', '.txt', '.svg']);
+
+/** Where mod files are served, relative to the game's root: next to its own page, so a mod's modules can import each other by relative path. */
+export const MOD_FILES = 'dist/modloader/';
 
 export function createPatchRegistry(opts: {
   electron: any;
@@ -52,12 +50,14 @@ export function createPatchRegistry(opts: {
   callMod: CallMod;
   /** Where patched files are cached between game starts; null disables the cache. */
   cacheDir: string | null;
+  /** The file behind a served mod path ("<id>/<path>"), or null if there is none. */
+  modFile: (rel: string) => string | null;
   /** Changes whenever a mod's code files change, so a cached result is never reused for edited code. */
   stampOf: (owner: string) => string;
   onStatus: (record: GroupRecord) => void;
 }) {
   const { electron, appRoot, log, callMod } = opts;
-  const records: PatchRecord[] = [];
+  const records: GroupRecord[] = [];
   const cache = new Map<string, { mtimeMs: number; text: string }>();
   let ready = false;
   let installed = false;
@@ -76,8 +76,8 @@ export function createPatchRegistry(opts: {
 
   function group(owner: string, name: string, spec: GroupSpec): PatchGroupHandle {
     if (typeof name !== 'string' || !/^[\w.:-]{1,100}$/.test(name)) throw new TypeError(`invalid patch group name: ${String(name)}`);
-    if (records.some(r => r.kind === 'group' && r.owner === owner && r.name === name)) throw new Error(`patch group "${name}" is already registered`);
-    const r: GroupRecord = { kind: 'group', owner, name, group: normalizeGroup(name, spec), status: 'pending', files: [], listeners: [] };
+    if (records.some(r => r.owner === owner && r.name === name)) throw new Error(`patch group "${name}" is already registered`);
+    const r: GroupRecord = { owner, name, group: normalizeGroup(name, spec), status: 'pending', files: [], listeners: [] };
     records.push(r);
     added();
     return Object.freeze({
@@ -93,31 +93,23 @@ export function createPatchRegistry(opts: {
     });
   }
 
-  function legacy(owner: string, test: FileTest, transform: (text: string, file: string) => unknown) {
-    if (typeof transform !== 'function') throw new TypeError('assets.patch needs a transform function');
-    records.push({ kind: 'legacy', owner, test, transform, disabled: false, errors: [] });
-    added();
-  }
-
   function added() {
     cache.clear();
     // A patch registered after the page loaded applies from the next page load on.
-    if (ready) install();
+    if (ready) install(false);
   }
 
   function disableOwner(owner: string, reason: string) {
     for (const r of records) {
-      if (r.owner !== owner) continue;
-      if (r.kind === 'legacy') r.disabled = true;
-      else if (r.status === 'pending') setStatus(r, 'disabled', reason);
+      if (r.owner === owner && r.status === 'pending') setStatus(r, 'disabled', reason);
     }
     cache.clear();
   }
 
-  interface Outcome { owner: string; name: string; ok: boolean; reason?: string }
+  interface Outcome { owner: string; name: string; ok: boolean; reason?: string; conflicts?: Conflict[] }
 
   function applyOutcome(rel: string, o: Outcome) {
-    const r = records.find((x): x is GroupRecord => x.kind === 'group' && x.owner === o.owner && x.name === o.name);
+    const r = records.find(x => x.owner === o.owner && x.name === o.name);
     if (!r) return;
     if (o.ok) {
       if (!r.files.includes(rel)) r.files.push(rel);
@@ -125,47 +117,54 @@ export function createPatchRegistry(opts: {
       if (r.status !== 'failed') setStatus(r, 'applied');
     } else {
       log.at('warn', r.owner, `patch group "${r.name}" not applied to ${rel}: ${o.reason}`);
+      r.conflicts = o.conflicts;
       setStatus(r, 'failed', `${rel}: ${o.reason}`);
     }
   }
 
   /** Applies every matching patch, in registration order, to one file's text. */
   async function transform(rel: string, text: string): Promise<{ text: string; outcomes: Outcome[] }> {
+    const original = text;
     const outcomes: Outcome[] = [];
+    const appliedHere: GroupRecord[] = [];
     for (const r of records) {
-      if (r.kind === 'legacy') {
-        if (r.disabled || !matchesFile(r.test, rel)) continue;
-        try {
-          const current = text;
-          const out = await callMod(r.owner, `patch:${rel}`, () => r.transform(current, rel));
-          if (typeof out === 'string') text = out;
-        } catch (e) {
-          r.errors.push(`${rel}: ${errorMessage(e)}`);
-          log.at('error', r.owner, `asset patch failed for ${rel}:`, e);
-        }
-        continue;
-      }
       if (r.status === 'disabled' || !matchesFile(r.group.file, rel)) continue;
       const current = text;
       const res = callMod(r.owner, `patch:${r.name}`, () => applyGroup(current, r.group, rel));
-      if (res.ok) text = res.text;
-      const outcome = res.ok ? { owner: r.owner, name: r.name, ok: true } : { owner: r.owner, name: r.name, ok: false, reason: res.reason };
+      if (res.ok) { text = res.text; appliedHere.push(r); }
+      const conflicts = res.ok ? [] : conflictsOf(r, original, appliedHere, rel);
+      const outcome: Outcome = res.ok ? { owner: r.owner, name: r.name, ok: true }
+        : conflicts.length ? { owner: r.owner, name: r.name, ok: false, reason: `${res.reason}; it applies to the unmodified file, so ${conflicts.map(c => `${c.owner} ("${c.name}")`).join(', ')} changed the same code first`, conflicts }
+        : { owner: r.owner, name: r.name, ok: false, reason: res.reason };
       outcomes.push(outcome);
       applyOutcome(rel, outcome);
     }
     return { text, outcomes };
   }
 
+  // A group that fails only after other mods' groups ran is a conflict, not a game update.
+  // Patching runs once per file and failures are rare, so trying again here is cheap.
+  function conflictsOf(r: GroupRecord, original: string, before: GroupRecord[], rel: string): Conflict[] {
+    const others = before.filter(g => g.owner !== r.owner);
+    const tryOn = (text: string) => callMod(r.owner, `patch:${r.name}`, () => applyGroup(text, r.group, rel)).ok;
+    if (!others.length || !tryOn(original)) return [];
+    const culprits = others.filter(g => {
+      const alone = callMod(g.owner, `patch:${g.name}`, () => applyGroup(original, g.group, rel));
+      return alone.ok && !tryOn(alone.text);
+    });
+    // No single group breaks it, so only their combination does: name them all.
+    return (culprits.length ? culprits : others).map(g => ({ owner: g.owner, name: g.name }));
+  }
+
   // Applying hundreds of edits to a multi-megabyte bundle takes seconds, so the result is
   // kept on disk. The key covers everything the result depends on: the loader, the original
   // file, every matching group's spec (functions by source) and the code of the mods that
-  // registered them. Legacy transforms can do anything, so they turn the cache off.
+  // registered them.
   function cacheKey(rel: string, original: string): string | null {
     if (!opts.cacheDir) return null;
-    if (records.some(r => r.kind === 'legacy' && !r.disabled && matchesFile(r.test, rel))) return null;
     const h = crypto.createHash('sha256').update(`${VERSION}\0${rel}\0`).update(original);
     for (const r of records) {
-      if (r.kind !== 'group' || r.status === 'disabled' || !matchesFile(r.group.file, rel)) continue;
+      if (r.status === 'disabled' || !matchesFile(r.group.file, rel)) continue;
       const g = r.group;
       h.update(JSON.stringify([r.owner, r.name, opts.stampOf(r.owner), String(g.file), g.edits.map(e => [typeof e.find, String(e.find), e.kind, String(e.value), e.count]), String(g.transform ?? '')]));
     }
@@ -202,7 +201,7 @@ export function createPatchRegistry(opts: {
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null;
   };
 
-  const wants = (rel: string) => records.some(r => (r.kind === 'legacy' ? !r.disabled && matchesFile(r.test, rel) : r.status !== 'disabled' && matchesFile(r.group.file, rel)));
+  const wants = (rel: string) => records.some(r => r.status !== 'disabled' && matchesFile(r.group.file, rel));
 
   async function patchedText(rel: string, filePath: string): Promise<string> {
     const stat = await fs.promises.stat(filePath);
@@ -213,15 +212,28 @@ export function createPatchRegistry(opts: {
     return text;
   }
 
-  // file:// is only intercepted once some mod asks for a patch: passing every game asset
-  // (audio, wasm, workers) through a JS handler is a risk not worth taking otherwise.
-  function install() {
-    if (installed || !records.length) return;
+  async function serveModFile(rel: string): Promise<Response> {
+    const file = opts.modFile(rel);
+    if (!file) return new Response('not found', { status: 404 });
+    try {
+      const ext = path.extname(file).toLowerCase();
+      const type = (MIME[ext] || 'application/octet-stream') + (TEXT.has(ext) ? '; charset=utf-8' : '');
+      return new Response(await fs.promises.readFile(file), { headers: { 'content-type': type } });
+    } catch {
+      return new Response('not found', { status: 404 });
+    }
+  }
+
+  // file:// is only intercepted when a mod is loaded: passing every game asset (audio, wasm,
+  // workers) through a JS handler is a risk not worth taking for an unmodded game.
+  function install(serving: boolean) {
+    if (installed || (!records.length && !serving)) return;
     const { protocol, net } = electron;
     protocol.handle('file', async (request: Request) => {
       let filePath: string | null;
       try { filePath = url.fileURLToPath(request.url); } catch { filePath = null; }
       const rel = relOf(filePath);
+      if (rel?.startsWith(MOD_FILES)) return serveModFile(rel.slice(MOD_FILES.length));
       if (!rel || !wants(rel)) return net.fetch(request, { bypassCustomProtocolHandlers: true });
       try {
         const text = await patchedText(rel, filePath!);
@@ -233,23 +245,19 @@ export function createPatchRegistry(opts: {
       }
     });
     installed = true;
-    log('loader', `file protocol intercepted for ${records.length} patch(es)`);
+    log('loader', `file protocol intercepted (${records.length} patch(es))`);
   }
 
-  function markReady() {
+  function markReady(serving: boolean) {
     ready = true;
-    install();
+    install(serving);
   }
 
   function statusList(): PatchStatus[] {
-    return records.filter((r): r is GroupRecord => r.kind === 'group').map(r => ({ owner: r.owner, name: r.name, status: r.status, reason: r.reason, files: [...r.files], provides: [...r.group.provides] }));
+    return records.map(r => ({ owner: r.owner, name: r.name, status: r.status, reason: r.reason, ...(r.conflicts?.length ? { conflicts: r.conflicts } : {}), files: [...r.files], provides: [...r.group.provides] }));
   }
 
-  function legacyErrors(): { owner: string; message: string }[] {
-    return records.flatMap(r => (r.kind === 'legacy' ? r.errors.map(message => ({ owner: r.owner, message })) : []));
-  }
-
-  return { group, legacy, disableOwner, markReady, statusList, legacyErrors };
+  return { group, disableOwner, markReady, statusList };
 }
 
 export type PatchRegistry = ReturnType<typeof createPatchRegistry>;

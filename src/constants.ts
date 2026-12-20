@@ -10,6 +10,7 @@ export const CH = {
   configChanged: 'modloader:config:changed',
   hookAvailability: 'modloader:hook-availability',
   readFile: 'modloader:read-file',
+  pageProblem: 'modloader:page-problem',
 } as const;
 
 export const MOD_CHANNEL_PREFIX = 'mod:';

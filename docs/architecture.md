@@ -8,7 +8,7 @@ src/entry.cts          the built modloader.js: exports init() for the main proce
                        the preload when loaded as one
 src/main/              main process
   index.ts             discovery, dependency order, register/start lifecycle, the loader's IPC
-  api.ts               the per-mod API objects (1.x, and the deprecated 0.x shape)
+  api.ts               the per-mod API object
   ipc.ts               middleware chains around ipcMain.handle/on
   patches.ts           patch groups, the file:// interception and the patched-file cache
   patch-engine.ts      pure: applying a group to text, hookExpr

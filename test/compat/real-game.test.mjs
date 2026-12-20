@@ -32,9 +32,8 @@ test('installed code mods load and patch the real bundle into valid JavaScript',
   const { text } = await h.fetch(h.loader.game.bundle);
   const page = await h.openPage({ menu: true });
   await page.tick(50);
-  const problems = [...h.status().problems, ...Array.from(page.loader.problems)];
+  const problems = h.status().problems;
   for (const p of problems) t.diagnostic(`problem: ${p.id}: ${p.message}`);
-  // Legacy mods report their own anchor misses only in the log.
   for (const line of h.log().split('\n').filter(l => /not found|skipped|failed/i.test(l))) t.diagnostic(line);
   const syntax = checkSyntax(text);
   assert.ok(syntax.ok, `patched bundle is not valid JavaScript:\n${syntax.error}`);

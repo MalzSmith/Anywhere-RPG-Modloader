@@ -72,18 +72,6 @@ test('malformed groups fail the mod at register time', async t => {
   assert.deepEqual(problemsOf(h), ['m: main.js failed: patch group "g", edit 1: give exactly one of replace, before, after']);
 });
 
-test('legacy assets.patch still works; its errors are surfaced', async t => {
-  const h = await boot(t, {
-    bundle: BUNDLE,
-    mods: {
-      ok: { 'main.js': `module.exports = api => api.assets.patch(/^dist\\/assets\\/index-/, t => t + '//legacy');` },
-      bad: { 'main.js': `module.exports = api => api.assets.patch('dist/assets/index-test.js', () => { throw new Error('anchor gone'); });` },
-    },
-  });
-  assert.match((await h.fetch('dist/assets/index-test.js')).text, /\/\/legacy$/);
-  assert.deepEqual(problemsOf(h), ['bad: asset patch failed: dist/assets/index-test.js: anchor gone']);
-});
-
 test('results are recorded per game build in modloader-compat.json', async t => {
   const h = await boot(t, {
     bundle: BUNDLE,
@@ -94,9 +82,54 @@ test('results are recorded per game build in modloader-compat.json', async t => 
   assert.deepEqual(report.builds.test.mods.m, { version: '3.1.0', groups: { g: { status: 'applied' } } });
 });
 
-test('without any patch the file protocol is never intercepted', async t => {
-  const h = await boot(t, { mods: { m: v1({}, { 'main.js': `module.exports = () => {};` }) } });
-  assert.equal(h.electron.protocol.isProtocolHandled('file'), false);
+test('an unmodded game is never intercepted: the file protocol is only handled while a code mod is loaded', async t => {
+  const plain = await boot(t, { mods: { data: { 'mod-info.json': {} } } });
+  assert.equal(plain.electron.protocol.isProtocolHandled('file'), false);
+  const modded = await boot(t, { mods: { m: v1({}, { 'main.js': `module.exports = () => {};` }) } });
+  assert.equal(modded.electron.protocol.isProtocolHandled('file'), true);
+});
+
+test('a group that fails only because another mod changed the same code is reported as a conflict with that mod', async t => {
+  const h = await boot(t, {
+    bundle: BUNDLE,
+    mods: {
+      first: v1({ title: 'First' }, { 'main.js': `module.exports = api => api.patch.group('a', { edits: [{ find: '"hello "+n', replace: '"hi "+n' }] });` }),
+      bystander: v1({}, { 'main.js': `module.exports = api => api.patch.group('b', { edits: [{ find: '"bye "', replace: '"ciao "' }] });` }),
+      second: v1({ title: 'Second' }, { 'main.js': `module.exports = api => api.patch.group('c', { edits: [{ find: 'return "hello "', replace: 'return "hey "' }] });` }),
+      outdated: v1({}, { 'main.js': `module.exports = api => api.patch.group('d', { edits: [{ find: 'notInThisBuild', replace: '' }] });` }),
+    },
+  });
+  await h.fetch(h.loader.game.bundle);
+  const c = h.status().patches.find(p => p.name === 'c');
+  assert.equal(c.status, 'failed');
+  assert.deepEqual(c.conflicts, [{ owner: 'first', name: 'a' }], 'only the group that broke it is named');
+  assert.equal(h.status().patches.find(p => p.name === 'd').conflicts, undefined, 'a group that fails on the unmodified file is not a conflict');
+  assert.deepEqual(problemsOf(h).filter(m => m.startsWith('second')), ['second: patch "c" conflicts with First: they change the same game code, so it was not applied']);
+});
+
+test('mod files are served at api.files.url, binary included, and modules import each other by relative path', async t => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
+  const h = await boot(t, {
+    mods: {
+      m: v1({}, {
+        'renderer.js': `window.url = api.files.url('img/a b.png'); api.files.import('lib/main.mjs').then(lib => { window.answer = lib.answer; }, e => { window.answer = String(e); });`,
+        'lib/main.mjs': `import { base } from './util.mjs';\nexport const answer = base + 1;`,
+        'lib/util.mjs': `export const base = await Promise.resolve(41);`,
+        'img/a b.png': png,
+      }),
+      other: { 'mod-info.json': {}, 'secret.txt': 'secret' },
+    },
+  });
+  const page = await h.openPage();
+  await page.tick(100);
+  const exp = { answer: page.eval('window.answer'), url: page.eval('window.url') };
+  assert.equal(exp.answer, 42, 'relative import and top-level await work');
+  assert.match(exp.url, /\/dist\/modloader\/m\/img\/a%20b\.png$/);
+  const res = await h.electron.protocol._handlers.get('file')(new Request(exp.url));
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), png);
+  const get = async u => (await h.electron.protocol._handlers.get('file')(new Request(u))).status;
+  assert.equal(await get(exp.url.replace('m/img/a%20b.png', 'other/secret.txt')), 404, 'only loaded code mods are served');
 });
 
 test('patched results are cached on disk and reused only while nothing they depend on changes', async t => {

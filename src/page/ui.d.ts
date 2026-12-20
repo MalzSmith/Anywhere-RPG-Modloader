@@ -8,13 +8,13 @@ export interface ConfigState {
 export interface UiHandle {
   open(focusId?: string): Promise<void>;
   close(): void;
+  showStartupProblems(): Promise<void>;
   helpers: Readonly<Record<string, (...args: any[]) => any>>;
 }
 
 export function installConfigUi(ctx: {
   bridge: any;
   version: string;
-  problems: () => { id: string; title: string; message: string }[];
   state: (id: string) => ConfigState;
   effective: (st: ConfigState) => Record<string, unknown>;
   onChanged: (fn: (id: string, key: string | null) => void) => void;

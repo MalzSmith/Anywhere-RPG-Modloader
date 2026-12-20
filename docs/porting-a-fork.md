@@ -79,4 +79,4 @@ the hooks instead of editing its files.
 
 A replaced prompt or config file (for example under `resources/config/default/prompts/`)
 is read through the game's `readConfigAsset` IPC channel; serve your version from the mod
-folder with `api.ipc.wrapHandle('readConfigAsset', ...)` instead of replacing the file.
+folder with `api.ipc.wrap('readConfigAsset', ...)` instead of replacing the file.

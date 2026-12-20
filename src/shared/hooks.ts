@@ -3,8 +3,8 @@ import { runAround } from './chain.ts';
 import { isThenable } from './format.ts';
 import { orderEntries, toOwnerList, type Orderable } from './order.ts';
 
-export type HookType = 'action' | 'filter' | 'first' | 'collect' | 'around';
-export const HOOK_TYPES: readonly HookType[] = ['action', 'filter', 'first', 'collect', 'around'];
+export type HookType = 'action' | 'filter' | 'around';
+export const HOOK_TYPES: readonly HookType[] = ['action', 'filter', 'around'];
 
 type AnyFn = (...args: any[]) => any;
 
@@ -35,21 +35,16 @@ export function validateHookName(name: unknown): string {
 
 /**
  * How each hook type folds handler results: `step` gets the running value and one
- * handler's result and says whether to stop. Shared by the sync and async runners.
+ * handler's result. Shared by the sync and async runners.
  */
 const FOLDS: Record<Exclude<HookType, 'around'>, {
   init: (args: unknown[]) => unknown;
   args: (acc: unknown, args: unknown[]) => unknown[];
-  step: (acc: unknown, result: unknown) => { acc: unknown; stop?: boolean };
+  step: (acc: unknown, result: unknown) => { acc: unknown };
 }> = {
-  action: { init: () => undefined, args: (_, a) => a, step: acc => ({ acc }) },
+  // A handler can contribute nothing, one item or a list, so `cond && item` style handlers just work.
+  action: { init: () => [], args: (_, a) => a, step: (acc, r) => ({ acc: r == null || r === false ? acc : (acc as unknown[]).concat(r) }) },
   filter: { init: a => a[0], args: (acc, a) => [acc, ...a.slice(1)], step: (acc, r) => ({ acc: r === undefined ? acc : r }) },
-  first: { init: () => undefined, args: (_, a) => a, step: (acc, r) => (r == null ? { acc } : { acc: r, stop: true }) },
-  collect: {
-    init: () => [],
-    args: (_, a) => a,
-    step: (acc, r) => ({ acc: r === undefined ? acc : (acc as unknown[]).concat(Array.isArray(r) ? r : [r]) }),
-  },
 };
 
 /**
@@ -135,9 +130,7 @@ export function createHookRegistry(log: HookLog, callMod: CallMod = callDirect) 
         if (type !== 'action') log(e.owner, `hook ${name}: handler returned a Promise, but this hook runs synchronously; result ignored`);
         continue;
       }
-      const s = fold.step(acc, r);
-      acc = s.acc;
-      if (s.stop) break;
+      acc = fold.step(acc, r).acc;
     }
     return acc;
   }
@@ -150,9 +143,7 @@ export function createHookRegistry(log: HookLog, callMod: CallMod = callDirect) 
     for (const e of handlersOf(name)) {
       let r: unknown;
       try { r = await callMod(e.owner, `hook:${name}`, () => e.fn(...fold.args(acc, args))); } catch (err) { log(e.owner, `hook ${name}: handler failed`, err); continue; }
-      const s = fold.step(acc, r);
-      acc = s.acc;
-      if (s.stop) break;
+      acc = fold.step(acc, r).acc;
     }
     return acc;
   }

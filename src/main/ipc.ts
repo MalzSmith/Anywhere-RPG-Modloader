@@ -5,17 +5,17 @@ import type { HandlerOptions } from '../shared/hooks.ts';
 import type { Logger } from './log.ts';
 
 export type Middleware = (event: unknown, args: unknown[], next: (args?: unknown[]) => unknown) => unknown;
-type Kind = 'handle' | 'on';
 interface Entry extends Orderable { fn: Middleware }
 type Fn = (...args: any[]) => any;
 
 /**
  * ipcMain is patched before the game registers anything, so every handler and listener
- * the game installs runs through a middleware chain that mods can extend at any time.
+ * the game installs runs through a middleware chain that mods can extend at any time. A
+ * channel's chain is the same whether the game handles it or listens to it.
  */
 export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
-  const wraps: Record<Kind, Map<string, Entry[]>> = { handle: new Map(), on: new Map() };
-  const sorted: Record<Kind, Map<string, Entry[]>> = { handle: new Map(), on: new Map() };
+  const wraps = new Map<string, Entry[]>();
+  const sorted = new Map<string, Entry[]>();
   let seq = 0;
 
   const original = {
@@ -26,17 +26,17 @@ export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
     removeHandler: ipcMain.removeHandler.bind(ipcMain) as (channel: string) => void,
   };
 
-  const chainOf = (kind: Kind, channel: string) => {
-    let s = sorted[kind].get(channel);
+  const chainOf = (channel: string) => {
+    let s = sorted.get(channel);
     if (!s) {
-      s = orderEntries(wraps[kind].get(channel) || []);
-      sorted[kind].set(channel, s);
+      s = orderEntries(wraps.get(channel) || []);
+      sorted.set(channel, s);
     }
     return s;
   };
 
-  const run = (kind: Kind, channel: string, event: unknown, args: unknown[], final: Fn) => {
-    const list = chainOf(kind, channel);
+  const run = (channel: string, event: unknown, args: unknown[], final: Fn) => {
+    const list = chainOf(channel);
     if (!list.length) return final(event, ...args);
     return runAround(
       list,
@@ -47,15 +47,15 @@ export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
     );
   };
 
-  ipcMain.handle = (channel: string, fn: Fn) => original.handle(channel, (event: unknown, ...args: unknown[]) => run('handle', channel, event, args, fn));
+  ipcMain.handle = (channel: string, fn: Fn) => original.handle(channel, (event: unknown, ...args: unknown[]) => run(channel, event, args, fn));
   if (original.handleOnce) {
-    ipcMain.handleOnce = (channel: string, fn: Fn) => original.handleOnce!(channel, (event: unknown, ...args: unknown[]) => run('handle', channel, event, args, fn));
+    ipcMain.handleOnce = (channel: string, fn: Fn) => original.handleOnce!(channel, (event: unknown, ...args: unknown[]) => run(channel, event, args, fn));
   }
 
   // once() is left alone: EventEmitter implements it through this.on, which is wrapped here.
   const listenerMap = new WeakMap<Fn, Map<string, Fn>>();
   ipcMain.on = ipcMain.addListener = function (channel: string, fn: Fn) {
-    const wrapped = (event: unknown, ...args: unknown[]) => run('on', channel, event, args, fn);
+    const wrapped = (event: unknown, ...args: unknown[]) => run(channel, event, args, fn);
     if (!listenerMap.has(fn)) listenerMap.set(fn, new Map());
     listenerMap.get(fn)!.set(channel, wrapped);
     original.on(channel, wrapped);
@@ -66,26 +66,24 @@ export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
     return ipcMain;
   };
 
-  function wrap(kind: Kind, owner: string, channel: string, fn: Middleware, options: HandlerOptions = {}): () => void {
+  function wrap(owner: string, channel: string, fn: Middleware, options: HandlerOptions = {}): () => void {
     if (typeof channel !== 'string' || !channel) throw new TypeError('ipc: channel must be a non-empty string');
     if (typeof fn !== 'function') throw new TypeError(`ipc: middleware for "${channel}" must be a function`);
     const priority = typeof options.priority === 'number' && Number.isFinite(options.priority) ? options.priority : 0;
     const entry: Entry = { owner, fn, priority, before: toOwnerList(options.before), after: toOwnerList(options.after), seq: seq++ };
-    wraps[kind].set(channel, [...(wraps[kind].get(channel) || []), entry]);
-    sorted[kind].delete(channel);
+    wraps.set(channel, [...(wraps.get(channel) || []), entry]);
+    sorted.delete(channel);
     return () => {
-      wraps[kind].set(channel, (wraps[kind].get(channel) || []).filter(e => e !== entry));
-      sorted[kind].delete(channel);
+      wraps.set(channel, (wraps.get(channel) || []).filter(e => e !== entry));
+      sorted.delete(channel);
     };
   }
 
   function removeOwner(owner: string) {
-    for (const kind of ['handle', 'on'] as const) {
-      for (const [channel, list] of wraps[kind]) {
-        if (!list.some(e => e.owner === owner)) continue;
-        wraps[kind].set(channel, list.filter(e => e.owner !== owner));
-        sorted[kind].delete(channel);
-      }
+    for (const [channel, list] of wraps) {
+      if (!list.some(e => e.owner === owner)) continue;
+      wraps.set(channel, list.filter(e => e.owner !== owner));
+      sorted.delete(channel);
     }
   }
 

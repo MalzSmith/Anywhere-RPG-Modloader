@@ -40,8 +40,3 @@ against the same file, so the implementation cannot drift from it either.
   can require `{ "id": "your-mod", "version": "^2.0" }`.
 - `modloader-compat.json` in the userData folder records, per game build, which patch
   groups applied, which helps when a game update breaks something.
-
-## Deprecated in 1.0
-
-The 0.x API (mods without a `"loader"` field) works unchanged and logs a warning. It will
-be removed in 2.0. See [migrating.md](migrating.md).

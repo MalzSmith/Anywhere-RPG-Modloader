@@ -10,7 +10,7 @@ const ANCHOR = 'return ["Hello, "+name];';
 module.exports = {
   register(api) {
     const group = api.patch.group('greeting-lines', {
-      edits: [{ find: ANCHOR, replace: `return ["Hello, "+name].concat(${api.patch.hookExpr('collect', 'greeting.lines', 'name')});` }],
+      edits: [{ find: ANCHOR, replace: `return ["Hello, "+name].concat(${api.patch.hookExpr('action', 'greeting.lines', 'name')});` }],
       provides: ['greeting.lines'],
     });
     group.onChange((status, reason) => {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { boot, v1 } from './helpers.mjs';
 
 test('middleware wraps game handlers in priority/before/after order', async t => {
-  const wrap = (tag, opts = '') => `module.exports = api => api.ipc.wrapHandle('aiFetch', async (e, [prompt], next) => (await next([prompt + '>${tag}'])) + '<${tag}'${opts ? ', ' + opts : ''});`;
+  const wrap = (tag, opts = '') => `module.exports = api => api.ipc.wrap('aiFetch', async (e, [prompt], next) => (await next([prompt + '>${tag}'])) + '<${tag}'${opts ? ', ' + opts : ''});`;
   const h = await boot(t, {
     mods: {
       logger: v1({}, { 'main.js': wrap('logger', '{ priority: -100 }') }),
@@ -18,8 +18,8 @@ test('middleware wraps game handlers in priority/before/after order', async t =>
 test('a failing middleware is skipped; errors from the game handler reach the caller', async t => {
   const h = await boot(t, {
     mods: {
-      broken: v1({}, { 'main.js': `module.exports = api => api.ipc.wrapHandle('x', () => { throw new Error('mw bug'); });` }),
-      swallow: v1({}, { 'main.js': `module.exports = api => api.ipc.wrapHandle('y', async (e, a, next) => next());` }),
+      broken: v1({}, { 'main.js': `module.exports = api => api.ipc.wrap('x', () => { throw new Error('mw bug'); });` }),
+      swallow: v1({}, { 'main.js': `module.exports = api => api.ipc.wrap('y', async (e, a, next) => next());` }),
     },
   });
   h.game.handle('x', () => 'ok');
@@ -30,13 +30,13 @@ test('a failing middleware is skipped; errors from the game handler reach the ca
 });
 
 test('wrapOn sees listener messages, including sendSync', async t => {
-  const h = await boot(t, { mods: { m: v1({}, { 'main.js': `module.exports = api => api.ipc.wrapOn('sync', (e, [n], next) => next([n + 1]));` }) } });
+  const h = await boot(t, { mods: { m: v1({}, { 'main.js': `module.exports = api => api.ipc.wrap('sync', (e, [n], next) => next([n + 1]));` }) } });
   h.game.on('sync', (e, n) => { e.returnValue = n * 10; });
   assert.equal(h.sendSync('sync', 1), 20);
 });
 
 test('unsubscribing removes middleware', async t => {
-  const h = await boot(t, { mods: { m: v1({}, { 'main.js': `module.exports = api => { const off = api.ipc.wrapHandle('z', () => 'wrapped'); api.ipc.handle('unwrap', () => off()); };` }) } });
+  const h = await boot(t, { mods: { m: v1({}, { 'main.js': `module.exports = api => { const off = api.ipc.wrap('z', () => 'wrapped'); api.ipc.handle('unwrap', () => off()); };` }) } });
   h.game.handle('z', () => 'game');
   assert.equal(await h.invoke('z'), 'wrapped');
   await h.invoke('mod:m:unwrap');

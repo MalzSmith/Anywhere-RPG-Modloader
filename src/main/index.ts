@@ -1,18 +1,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import url from 'node:url';
 import { CH, DEFAULT_START_TIMEOUT, PRELOAD_ID } from '../constants.ts';
 import { callDirect, type CallMod } from '../shared/call.ts';
 import { errorMessage, isThenable } from '../shared/format.ts';
 import { createHookRegistry } from '../shared/hooks.ts';
 import { VERSION } from '../version.ts';
-import { makeApi, makeLegacyApi, type LoaderContext } from './api.ts';
+import { makeApi, type LoaderContext } from './api.ts';
 import { createCompatReport, detectGame, type GameInfo } from './compat.ts';
 import { createConfigStore } from './config.ts';
 import { patchIpcMain } from './ipc.ts';
 import { createLogger } from './log.ts';
 import { isInstalled, readManifest, type Manifest } from './manifest.ts';
-import { createPatchRegistry } from './patches.ts';
+import { createPatchRegistry, MOD_FILES } from './patches.ts';
 import { resolveLoadOrder, type Problem } from './resolve.ts';
 
 export interface InitOptions {
@@ -39,7 +40,6 @@ export interface ModRecord {
   api?: any;
   register?: (api: any) => unknown;
   start?: (api: any) => unknown;
-  pendingRegister?: PromiseLike<unknown>;
   started: Promise<void>;
   ready: Promise<unknown>;
   resolveReady: (v: unknown) => void;
@@ -130,7 +130,7 @@ export function initMain(options: InitOptions = {}) {
   const problems: (Problem & { kind?: string })[] = [];
   const records = new Map<string, ModRecord>();
   const loaded: ModRecord[] = [];
-  const rendererScripts: { id: string; label: string; code: string; api: 'v1' | 'legacy' }[] = [];
+  const rendererScripts: { id: string; label: string; code: string }[] = [];
   const readyCallbacks: [string, () => unknown][] = [];
   const quitCallbacks: [string, () => unknown][] = [];
   let isReady = false;
@@ -144,6 +144,10 @@ export function initMain(options: InitOptions = {}) {
     log,
     callMod,
     cacheDir: path.join(userData, 'modloader-cache'),
+    modFile: rel => {
+      const slash = rel.indexOf('/');
+      return slash > 0 ? modFile(rel.slice(0, slash), rel.slice(slash + 1)) : null;
+    },
     stampOf: id => codeStamp(records.get(id)?.manifest.dir),
     onStatus: r => {
       const rec = records.get(r.owner);
@@ -154,9 +158,7 @@ export function initMain(options: InitOptions = {}) {
       if (r.status !== 'pending') {
         for (const name of r.group.provides) {
           hooks.setAvailable(name, available, reason);
-          for (const wc of electron.webContents.getAllWebContents()) {
-            try { wc.send(CH.hookAvailability, name, available, reason); } catch {}
-          }
+          ctx.sendToPages(CH.hookAvailability, [name, available, reason]);
         }
       }
       compat.record(game.build, r.owner, rec?.manifest.version, r.name, r.status, r.reason);
@@ -210,27 +212,14 @@ export function initMain(options: InitOptions = {}) {
       const rec = records.get(id);
       return rec && rec.status !== 'failed' ? rec.exports : null;
     },
-    ready: (id: string) => {
-      const rec = records.get(id);
-      return rec ? rec.ready : Promise.reject(new Error(`mod ${id} is not loaded`));
-    },
+    // An absent mod is not an error: optional dependencies are the common case.
+    ready: (id: string) => records.get(id)?.ready ?? Promise.resolve(null),
     has: (id: string) => {
       const rec = records.get(id);
       return !!rec && rec.status !== 'failed';
     },
     list: () => modList().map(({ id, title, version, status, loaded, error }) => ({ id, title, version, status, loaded, error })),
   });
-
-  const legacyLoader = {
-    version: VERSION,
-    injector,
-    userData,
-    modsDir,
-    mods: loaded,
-    problems,
-    log: (...a: unknown[]) => log('loader', ...a),
-    exports: new Map<string, unknown>(),
-  };
 
   const ctx: LoaderContext = {
     electron,
@@ -244,8 +233,12 @@ export function initMain(options: InitOptions = {}) {
     patches,
     config,
     mods: modsApi,
-    legacyLoader,
-    injectRenderer: (id, code, label, api) => rendererScripts.push({ id, label, code: String(code), api }),
+    injectRenderer: (id, code, label) => rendererScripts.push({ id, label, code: String(code) }),
+    sendToPages: (channel, args) => {
+      for (const wc of electron.webContents.getAllWebContents()) {
+        try { wc.send(channel, ...args); } catch {}
+      }
+    },
     on: (owner, event, fn) => {
       if (typeof fn !== 'function') throw new TypeError(`api.on("${event}") needs a function`);
       if (event === 'ready') {
@@ -285,14 +278,10 @@ export function initMain(options: InitOptions = {}) {
       fail(rec, `needs: ${brokenDep.id} (failed to load)`);
       continue;
     }
-    rec.api = m.api === 'legacy' ? makeLegacyApi(ctx, rec) : makeApi(ctx, rec);
-    rec.exports = rec.api.exports;
-    if (m.api === 'legacy') {
-      log.at('warn', m.id, 'uses the 0.x mod API (mod-info.json has no "loader" field). It keeps working until loader 2.0; see docs/migrating.md.');
-    }
+    rec.api = makeApi(ctx, rec);
 
     if (m.rendererFile) {
-      try { ctx.injectRenderer(m.id, fs.readFileSync(m.rendererFile, 'utf8'), path.basename(m.rendererFile), m.api); }
+      try { ctx.injectRenderer(m.id, fs.readFileSync(m.rendererFile, 'utf8'), path.basename(m.rendererFile)); }
       catch (e) { fail(rec, `renderer script unreadable: ${errorMessage(e)}`, e); continue; }
     }
     if (m.mainFile) {
@@ -311,18 +300,14 @@ export function initMain(options: InitOptions = {}) {
         rec.start = start;
         if (!register && !start) log.at('warn', m.id, `${path.basename(m.mainFile)} exports neither a function nor register/start; it ran, but got no api`);
         const out = register ? callMod(m.id, 'register', () => register(rec.api)) : undefined;
-        // An async function passed as the entry point registers nothing synchronously; its
-        // result is waited for in the start phase, and its value becomes the exports.
-        if (isThenable(out)) rec.pendingRegister = out;
-        else if (out && typeof out === 'object') rec.exports = out;
-        else rec.exports = rec.api.exports;
+        // Whatever register would wait for would run after the game's window exists, too late to register anything.
+        if (isThenable(out)) throw new Error('register() must be synchronous; do async work in start()');
       } catch (e) {
         fail(rec, `${path.basename(m.mainFile)} failed: ${errorMessage(e)}`, e);
         continue;
       }
     }
-    legacyLoader.exports.set(m.id, rec.exports);
-    log('loader', `registered ${m.id}${m.version ? ` ${m.version}` : ''} (main: ${!!m.mainFile}, renderer: ${!!m.rendererFile}, api: ${m.api})`);
+    log('loader', `registered ${m.id}${m.version ? ` ${m.version}` : ''} (main: ${!!m.mainFile}, renderer: ${!!m.rendererFile})`);
   }
 
   // Each start waits only for the mods it requires, so one slow mod does not hold up unrelated ones.
@@ -338,16 +323,12 @@ export function initMain(options: InitOptions = {}) {
       }
       if (rec.status === 'failed') return;
       rec.status = 'starting';
-      let out: unknown;
-      if (rec.pendingRegister) out = await withTimeout(rec.pendingRegister, startTimeout, 'the async entry point');
-      if (out && typeof out === 'object') rec.exports = out;
       if (rec.start) {
-        out = await withTimeout(Promise.resolve().then(() => callMod(rec.id, 'start', () => rec.start!(rec.api))), startTimeout, 'start()');
+        const out = await withTimeout(Promise.resolve().then(() => callMod(rec.id, 'start', () => rec.start!(rec.api))), startTimeout, 'start()');
         if (out && typeof out === 'object') rec.exports = out;
       }
       if (rec.status !== 'starting') return;
       rec.status = 'started';
-      legacyLoader.exports.set(rec.id, rec.exports);
       rec.resolveReady(rec.exports);
     })().catch(e => {
       if (e instanceof DependencyFailed) fail(rec, e.message, e);
@@ -366,12 +347,20 @@ export function initMain(options: InitOptions = {}) {
     for (const s of patches.statusList()) {
       if (s.status !== 'failed') continue;
       const title = records.get(s.owner)?.manifest.title || s.owner;
-      out.push({ id: s.owner, title, message: `patch "${s.name}" did not apply (${s.reason}); the game build may have changed`, kind: 'patch' });
-    }
-    for (const e of patches.legacyErrors()) {
-      out.push({ id: e.owner, title: records.get(e.owner)?.manifest.title || e.owner, message: `asset patch failed: ${e.message}`, kind: 'patch' });
+      const message = s.conflicts
+        ? `patch "${s.name}" conflicts with ${s.conflicts.map(c => records.get(c.owner)?.manifest.title || c.owner).join(', ')}: they change the same game code, so it was not applied`
+        : `patch "${s.name}" did not apply (${s.reason}); the game build may have changed`;
+      out.push({ id: s.owner, title, message, kind: 'patch' });
     }
     return out;
+  }
+
+  function modFile(id: string, rel: string): string | null {
+    const rec = records.get(id);
+    if (!rec || rec.status === 'failed' || !rec.manifest.dir) return null;
+    const file = path.resolve(rec.manifest.dir, rel);
+    const inside = path.relative(rec.manifest.dir, file);
+    return inside && !inside.startsWith('..') && !path.isAbsolute(inside) ? file : null;
   }
 
   function status() {
@@ -379,13 +368,14 @@ export function initMain(options: InitOptions = {}) {
   }
 
   ipc.original.handle(CH.status, () => status());
+  ipc.original.on(CH.pageProblem, (_e: unknown, id: unknown, message: unknown) => {
+    const p = { id: String(id), title: records.get(String(id))?.manifest.title || String(id), message: String(message), kind: 'page' };
+    if (!problems.some(q => q.id === p.id && q.message === p.message)) problems.push(p);
+  });
   // Page scripts read their own mod's files through this; paths cannot leave the mod folder.
   ipc.original.handle(CH.readFile, (_e: unknown, id: string, rel: string) => {
-    const rec = records.get(String(id));
-    if (!rec || rec.status === 'failed') throw new Error(`unknown mod: ${String(id)}`);
-    const file = path.resolve(rec.manifest.dir, String(rel));
-    const inside = path.relative(rec.manifest.dir, file);
-    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new Error(`${String(rel)} is outside the mod folder`);
+    const file = modFile(String(id), String(rel));
+    if (!file) throw new Error(`${String(rel)} is not a file of the loaded mod ${String(id)}`);
     return fs.readFileSync(file, 'utf8');
   });
   ipc.original.handle(CH.configList, () => config.list(loaded.map(r => r.id)).map(e => ({ ...e, version: records.get(e.id)?.manifest.version })));
@@ -400,13 +390,13 @@ export function initMain(options: InitOptions = {}) {
     event.returnValue = {
       version: VERSION,
       game: { build: game.build, version: game.version },
+      modFiles: url.pathToFileURL(path.join(appRoot, MOD_FILES, '/')).href,
       scripts: rendererScripts.filter(s => liveIds.has(s.id)).map(s => {
         const m = records.get(s.id)!.manifest;
         return { ...s, version: m.version, info: m.info };
       }),
       config: config.snapshot(live.map(r => r.id)),
       mods: modList(),
-      problems: allProblems(),
       unavailableHooks: patches.statusList().filter(s => s.status === 'failed' || s.status === 'disabled')
         .flatMap(s => s.provides.map(name => ({ name, reason: `patch group "${s.name}" ${s.status}: ${s.reason}` }))),
       requires: Object.fromEntries(live.map(r => [r.id, r.manifest.requires.filter(q => !q.optional).map(q => q.id)])),
@@ -433,7 +423,7 @@ export function initMain(options: InitOptions = {}) {
   const onReady = () => {
     isReady = true;
     registerPreload(electron.session.defaultSession);
-    try { patches.markReady(); } catch (e) { log.at('error', 'loader', 'file protocol install failed:', e); }
+    try { patches.markReady(records.size > 0); } catch (e) { log.at('error', 'loader', 'file protocol install failed:', e); }
     log('loader', `game build ${game.build || 'unknown'}${game.version ? ` (version ${game.version})` : ''}`);
     for (const [id, fn] of readyCallbacks.splice(0)) callSafe(id, 'ready handler', fn);
   };
@@ -443,7 +433,7 @@ export function initMain(options: InitOptions = {}) {
     for (const [id, fn] of quitCallbacks.splice(0)) callSafe(id, 'quit handler', fn);
   });
 
-  const loader = { version: VERSION, injector, userData, modsDir, appRoot, game, settled, status, log: legacyLoader.log };
+  const loader = { version: VERSION, injector, userData, modsDir, appRoot, game, settled, status, mods: modsApi };
   Object.defineProperty(ipcMain, MARK, { value: loader });
   return loader;
 }

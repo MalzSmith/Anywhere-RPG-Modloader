@@ -10,8 +10,6 @@ export interface Manifest {
   info: Record<string, unknown>;
   title: string;
   version?: string;
-  /** "v1" when mod-info.json names a loader range, "legacy" (the 0.x API) otherwise. */
-  api: 'v1' | 'legacy';
   loaderRange?: string;
   requires: Requirement[];
   mainFile?: string;
@@ -81,7 +79,6 @@ export function readManifest(modsDir: string, id: string): Manifest | null {
     info,
     title: typeof info.title === 'string' && info.title ? info.title : id,
     version: typeof info.version === 'string' ? info.version : undefined,
-    api: info.loader !== undefined ? 'v1' : 'legacy',
     loaderRange,
     requires: parseRequires(info.requires, errors),
     mainFile: entry(dir, info.main, MAIN_CANDIDATES, errors, 'main'),

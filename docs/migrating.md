@@ -1,7 +1,7 @@
-# Migrating from the 0.x API
+# Moving a 0.x mod to 1.0
 
-Mods without a `"loader"` field in `mod-info.json` get the 0.x API unchanged; it is
-deprecated and will be removed in 2.0. To switch, add `"loader": "^0.4 || ^1.0"` and update:
+Loader 0.3 mods (no `"loader"` field in `mod-info.json`) do not load any more. Add
+`"loader": "^0.4 || ^1.0"` and update:
 
 | 0.x | 1.x |
 |---|---|
@@ -13,7 +13,9 @@ deprecated and will be removed in 2.0. To switch, add `"loader": "^0.4 || ^1.0"`
 | `api.appRoot` | `api.game.root` |
 | `api.electron` | `api.unsafe.electron` |
 | `api.loader` | `api.loaderVersion`, `api.mods`, `api.game` |
-| `api.ipc.wrapHandle(ch, mw)` registered in `onReady` to run innermost | `api.ipc.wrapHandle(ch, mw, { priority: -100 })` |
-| page `api.invoke` / `api.send` | page `api.ipc.invoke` / `api.ipc.send` |
+| `api.ipc.wrapHandle` / `wrapOn` | `api.ipc.wrap` (middleware registered in `onReady` to run innermost: `{ priority: -100 }`) |
+| `api.exports.x = ...` | return `{ x }` from `start` (main) or from `renderer.js` (page) |
+| page `api.invoke` / `api.send` / `invokeMod` | page `api.ipc.invoke` / `api.ipc.send`; another mod: its exports |
 | page `AnywhereModLoader.ui` | page `api.experimental.ui` |
 | `renderer.inject(sharedSource + pageSource)` | `renderer.js` plus `api.files.import('lib/x.mjs')` |
+| hook types `first` / `collect` | `filter` / `action` (an action gathers its handlers' results, like `collect` did) |

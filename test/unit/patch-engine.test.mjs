@@ -49,11 +49,11 @@ test('the default file is the game bundle', () => {
 });
 
 test('hookExpr calls the page runtime and falls back without it', () => {
-  const runtime = { hooks: { filter: (n, v) => `${n}:${v}`, collect: () => ['x'], around: (n, f, a) => f(a) + 1 } };
+  const runtime = { hooks: { filter: (n, v) => `${n}:${v}`, action: () => ['x'], around: (n, f, a) => f(a) + 1 } };
   const run = (expr, withRuntime) => vm.runInNewContext(expr, withRuntime ? { globalThis: { AnywhereModLoader: runtime }, AnywhereModLoader: runtime, v: 'v' } : { globalThis: {}, v: 'v' });
   assert.equal(run(hookExpr('filter', 'm.h', 'v'), true), 'm.h:v');
   assert.equal(run(hookExpr('filter', 'm.h', 'v'), false), 'v');
-  assert.equal(JSON.stringify(run(hookExpr('collect', 'm.h'), false)), '[]');
+  assert.equal(JSON.stringify(run(hookExpr('action', 'm.h'), false)), '[]');
   assert.equal(run(hookExpr('around', 'm.h', '(a=>a*2)', '3'), false), 6);
   assert.equal(run(hookExpr('around', 'm.h', '(a=>a*2)', '3'), true), 7);
   assert.throws(() => hookExpr('around', 'm.h'), /original function/);

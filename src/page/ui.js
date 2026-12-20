@@ -44,6 +44,10 @@ export function installConfigUi(ctx) {
 .ml-empty{color:var(--text-dim);padding:30px 10px;text-align:center;line-height:1.5}
 .ml-problems{padding:8px 18px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--danger) 10%,transparent)}
 .ml-problem{color:var(--danger);line-height:1.5}
+.ml-modal.ml-small{height:auto;max-height:80vh;width:min(720px,92vw)}
+.ml-modal.ml-small .ml-problems{flex:1;overflow:auto;border:0;padding:14px 18px}
+.ml-report{width:100%;box-sizing:border-box;min-height:16em;font-family:monospace;font-size:.85em}
+.ml-foot-buttons{display:flex;gap:8px}
 .ml-tip{position:fixed;z-index:1160;max-width:320px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--text);font-size:.9em;line-height:1.4;pointer-events:none;box-shadow:0 6px 18px #000a;white-space:pre-wrap;font-family:var(--ui-font)}
 `;
 
@@ -123,7 +127,7 @@ export function installConfigUi(ctx) {
 
   // One popup at a time: opening another replaces the current one, so key isolation
   // and Escape handling only ever have a single overlay to care about.
-  function openModal({ title, content = [], footer = [], onClose = null, wide = false }) {
+  function openModal({ title, content = [], footer = [], onClose = null, wide = false, small = false }) {
     close();
     ensureStyle();
     let downOnBackdrop = false;
@@ -134,7 +138,7 @@ export function installConfigUi(ctx) {
     }
     overlay.addEventListener('mousedown', e => { downOnBackdrop = e.target === overlay; });
     overlay.addEventListener('click', e => { if (e.target === overlay && downOnBackdrop) close(); });
-    overlay.append(h('div', { class: `ml-modal${wide ? ' ml-wide' : ''}`, role: 'dialog', 'aria-label': title },
+    overlay.append(h('div', { class: `ml-modal${wide ? ' ml-wide' : ''}${small ? ' ml-small' : ''}`, role: 'dialog', 'aria-label': title },
       h('div', { class: 'ml-head' },
         h('div', { class: 'ml-title', text: title }),
         h('button', { class: 'ml-x', type: 'button', title: 'Close (Esc)', text: '✕', onclick: close })),
@@ -143,6 +147,51 @@ export function installConfigUi(ctx) {
     document.body.append(overlay);
     onCloseHook = onClose;
     return { close, overlay };
+  }
+
+  // Patch and start failures happen after the page loaded, so the main process is asked.
+  async function currentStatus() {
+    const st = (await bridge.status()) || {};
+    return { ...st, problems: st.problems || [] };
+  }
+
+  // Shown once per distinct set of problems, so a player learns about a broken mod without
+  // being nagged on every start; the report is what a mod author needs to look into it.
+  const SEEN_KEY = 'anywhere-modloader:problems-seen';
+  // Without storage (an opaque origin) the popup simply shows every time.
+  const seen = () => { try { return localStorage.getItem(SEEN_KEY); } catch { return null; } };
+  async function showStartupProblems() {
+    const st = await currentStatus();
+    const key = st.problems.map(p => `${p.id}\n${p.message}`).sort().join('\n\n');
+    if (!key || overlay || seen() === key) return;
+    const list = h('div', { class: 'ml-problems' }, ...st.problems.map(p => h('div', { class: 'ml-problem', text: `${p.title}: ${p.message}` })));
+    const report = JSON.stringify({ loader: st.version, game: st.game, mods: st.mods, patches: st.patches, problems: st.problems }, null, 2);
+    const copy = h('button', { type: 'button', text: 'Copy report' });
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(report);
+        copy.textContent = 'Copied';
+      } catch {
+        // Some pages may not use the clipboard; the player can still copy it by hand.
+        const area = h('textarea', { class: 'ml-report', readonly: true });
+        area.value = report;
+        list.replaceChildren(area);
+        area.select();
+      }
+    });
+    openModal({
+      title: 'Mod problems',
+      small: true,
+      content: [list],
+      footer: [
+        h('span', { text: 'This message is shown again only if the problems change.' }),
+        h('div', { class: 'ml-foot-buttons' },
+          copy,
+          h('button', { type: 'button', text: 'Mod options', onclick: () => { close(); open(); } }),
+          h('button', { type: 'button', text: 'OK', onclick: close })),
+      ],
+      onClose: () => { try { localStorage.setItem(SEEN_KEY, key); } catch {} },
+    });
   }
 
   async function open(focusId) {
@@ -154,16 +203,8 @@ export function installConfigUi(ctx) {
       problemsBox.replaceChildren(...list.map(p => h('div', { class: 'ml-problem', text: `${p.title}: ${p.message}` })));
       problemsBox.style.display = list.length ? '' : 'none';
     };
-    showProblems(ctx.problems());
-    // Patch and start failures happen after the page loaded, so ask the main process.
-    bridge.status().then(st => {
-      const seen = new Set();
-      const all = [...ctx.problems(), ...((st && st.problems) || [])].filter(p => {
-        const k = `${p.id}\n${p.message}`;
-        return seen.has(k) ? false : (seen.add(k), true);
-      });
-      if (overlay) showProblems(all);
-    }, () => {});
+    showProblems([]);
+    currentStatus().then(({ problems }) => { if (overlay) showProblems(problems); }, () => {});
     openModal({
       title: 'Mod options',
       content: [
@@ -399,5 +440,5 @@ export function installConfigUi(ctx) {
   };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
 
-  return { open, close, helpers: Object.freeze({ h, withTip, openModal, closeModal: close, ensureStyle, isOpen: () => !!overlay }) };
+  return { open, close, showStartupProblems, helpers: Object.freeze({ h, withTip, openModal, closeModal: close, ensureStyle, isOpen: () => !!overlay }) };
 }

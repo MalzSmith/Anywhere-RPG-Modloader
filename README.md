@@ -23,8 +23,10 @@ update may remove them; if your mods stop working after an update, copy them in 
 **Installing a mod:** copy its folder into `%APPDATA%\Anywhere RPG\mods\` (so you get
 `mods\<mod>\mod-info.json`), enable it under Options → Mods and restart. Mods with settings
 show up under **Mod options** in the main menu and the pause menu, together with any
-problems (a mod that failed, or a patch that no longer fits the current game build).
-`modloader.log` has the details, and `modloader.prev.log` the previous session's.
+problems (a mod that failed, a patch that no longer fits the current game build, or two mods
+that change the same game code). When something is wrong, a **Mod problems** window opens
+shortly after the game starts; it shows again only when the problems change, and its
+**Copy report** button copies the details to send to a mod's author. `modloader.log` has the details, and `modloader.prev.log` the previous session's.
 
 Mods run with the same rights as the game: only install mods you trust.
 
@@ -38,7 +40,7 @@ Mods run with the same rights as the game: only install mods you trust.
   replaced game file into a loader mod, with `tools/fork-to-mod.mjs`.
 - [Testing without the game](docs/testing.md): the headless test kit.
 - [Versioning and compatibility](docs/versioning.md): what 1.x promises.
-- [Migrating from 0.x](docs/migrating.md).
+- [Moving a 0.x mod to 1.0](docs/migrating.md).
 - [`types/index.d.ts`](types/index.d.ts) is the complete API, and
   [`examples/`](examples/) has a working provider/consumer pair.
 

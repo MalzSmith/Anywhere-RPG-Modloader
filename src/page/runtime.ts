@@ -1,29 +1,30 @@
 import { callDirect, type CallMod } from '../shared/call.ts';
 import { createHookRegistry, type HookType } from '../shared/hooks.ts';
-import { errorMessage, formatArgs, isThenable } from '../shared/format.ts';
+import { errorMessage, formatArgs } from '../shared/format.ts';
 import type { PageApi } from '../../types/index';
 import { installConfigUi, type ConfigState, type UiHandle } from './ui.js';
 
-interface Script { id: string; label: string; code: string; api: 'v1' | 'legacy'; version?: string; info?: Record<string, unknown> }
+interface Script { id: string; label: string; code: string; version?: string; info?: Record<string, unknown> }
 interface ModEntry { id: string; title: string; version?: string; status: string; loaded: boolean; error?: string }
-interface Problem { id: string; title: string; message: string; kind?: string }
 interface Payload {
   version: string;
   game?: { build: string | null; version: string | null };
+  modFiles: string;
   scripts: Script[];
   config: Record<string, { schema: any; stored: Record<string, unknown> }>;
   mods: ModEntry[];
-  problems: Problem[];
   unavailableHooks?: { name: string; reason: string }[];
   requires: Record<string, string[]>;
 }
+
+const STARTUP_PROBLEMS_DELAY = 3000;
+const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>;
 
 /** Runs in the page's main world before the game bundle. Built as a separate bundle, shipped as source text. */
 export function start(payload: Payload, bridgeKey: string) {
   const w = window as any;
   const bridge = w[bridgeKey];
   if (!bridge || w.AnywhereModLoader) return;
-  const problems: Problem[] = [...(payload.problems || [])];
   const callMod: CallMod = callDirect;
 
   const hooks = createHookRegistry((owner, message, error) => {
@@ -68,10 +69,9 @@ export function start(payload: Payload, bridgeKey: string) {
         const clean = Array.isArray(schema) ? list.map(strip) : { ...strip(schema), options: list.map(strip) };
         // Provisional so get() has defaults right away; the main process answers with the normalized schema.
         st.schema = { options: list.filter(o => o && o.key && 'default' in o).map(o => ({ key: o.key, default: o.default })) };
-        self.ready = bridge.config.define(id, clean).then((n: any) => { if (n) st.schema = n; return n; });
+        bridge.config.define(id, clean).then((n: any) => { if (n) st.schema = n; }, (e: unknown) => bridge.log(id, `config.define failed: ${errorMessage(e)}`, 'error'));
         return self;
       },
-      ready: Promise.resolve(st.schema),
       get: (key: string) => effective(st)[key],
       getAll: () => effective(st),
       set: (key: string, value: unknown) => bridge.config.set(id, key, value),
@@ -89,8 +89,6 @@ export function start(payload: Payload, bridgeKey: string) {
   const failed = new Set<string>();
   const pending = new Map<string, number>();
   const readyById = new Map<string, { promise: Promise<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
-  const legacyApis: Record<string, unknown> = {};
-  const titleOf = (id: string) => (payload.mods || []).find(m => m.id === id)?.title || id;
   for (const s of payload.scripts) pending.set(s.id, (pending.get(s.id) || 0) + 1);
   for (const id of pending.keys()) {
     let resolve!: (v: unknown) => void;
@@ -102,7 +100,7 @@ export function start(payload: Payload, bridgeKey: string) {
 
   const modsApi = Object.freeze({
     get: (id: string) => (failed.has(id) ? null : exportsById.has(id) ? exportsById.get(id) : null),
-    ready: (id: string) => readyById.get(id)?.promise ?? Promise.reject(new Error(`mod ${id} has no page script`)),
+    ready: (id: string) => readyById.get(id)?.promise ?? Promise.resolve(null),
     has: (id: string) => readyById.has(id) && !failed.has(id),
     list: () => (payload.mods || []).map(m => ({ ...m, loaded: m.loaded && !failed.has(m.id) })),
   });
@@ -111,8 +109,6 @@ export function start(payload: Payload, bridgeKey: string) {
   const pageHooks = Object.freeze({
     action: (name: string, ...args: unknown[]) => hooks.call('action', name, args),
     filter: (name: string, ...args: unknown[]) => hooks.call('filter', name, args),
-    first: (name: string, ...args: unknown[]) => hooks.call('first', name, args),
-    collect: (name: string, ...args: unknown[]) => hooks.call('collect', name, args),
     around: (name: string, ...args: unknown[]) => hooks.call('around', name, args),
     status: (name: string) => hooks.status(name),
   } satisfies Record<HookType | 'status', unknown>);
@@ -124,17 +120,16 @@ export function start(payload: Payload, bridgeKey: string) {
     hooks: pageHooks,
     openModOptions: (id?: string) => ui?.open(id),
     closeModOptions: () => ui?.close(),
-    /** @deprecated 0.x; use api.experimental.ui. */
-    get ui() { return ui?.helpers; },
-    /** @deprecated 0.x. */
-    get problems() { return problems; },
-    /** @deprecated 0.x. */
-    mods: legacyApis,
   });
   Object.defineProperty(w, 'AnywhereModLoader', { value: pageGlobal, writable: false, configurable: false, enumerable: false });
 
   try {
-    ui = installConfigUi({ bridge, version: payload.version, problems: () => problems, state, effective, onChanged: fn => changeHooks.push(fn) });
+    ui = installConfigUi({ bridge, version: payload.version, state, effective, onChanged: fn => changeHooks.push(fn) });
+    // Patches apply while the page loads and mods may start late, so problems are only
+    // complete a little after load.
+    const later = () => setTimeout(() => ui?.showStartupProblems().catch(e => console.error('[modloader] problem popup failed', e)), w.__anywhereTestkitProblemsDelay ?? STARTUP_PROBLEMS_DELAY);
+    if (document.readyState === 'complete') later();
+    else window.addEventListener('load', later, { once: true });
   } catch (e) {
     console.error('[modloader] options UI failed', e);
     bridge.log('loader', `options UI failed: ${(e as Error)?.stack || e}`, 'error');
@@ -144,9 +139,11 @@ export function start(payload: Payload, bridgeKey: string) {
     if (failed.has(id)) return;
     failed.add(id);
     hooks.removeOwner(id, `${id} failed in the page`);
-    problems.push({ id, title: titleOf(id), message, kind: 'load' });
+    bridge.problem(id, message);
     bridge.log(id, error ? `${message}: ${(error as Error)?.stack || error}` : message, 'error');
     readyById.get(id)?.reject(new Error(`${id} failed in the page: ${message}`));
+    // Scripts run before their dependencies finish, so a dependency failing later takes its dependents down too.
+    for (const [dep, reqs] of Object.entries(payload.requires)) if (reqs.includes(id)) fail(dep, `needs: ${id} (failed to load)`);
   };
   const done = (id: string) => {
     const left = (pending.get(id) || 1) - 1;
@@ -161,15 +158,17 @@ export function start(payload: Payload, bridgeKey: string) {
     return Object.freeze(fn);
   };
 
-  // A mod's ES modules are imported from their source text, as Chromium can import a blob URL
-  // but not a file outside the game folder. The test kit replaces this, since jsdom cannot import.
-  const importSource: (src: string) => Promise<unknown> = w.__anywhereTestkitImport ?? (async (src: string) => {
-    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-    try { return await import(/* @vite-ignore */ url); } finally { URL.revokeObjectURL(url); }
-  });
+  // The test kit replaces this, since jsdom cannot import modules.
+  const importUrl: (url: string) => Promise<unknown> = w.__anywhereTestkitImport ?? ((url: string) => import(/* @vite-ignore */ url));
+  const fileUrl = (id: string, rel: string) => {
+    const parts = String(rel).replace(/\\/g, '/').split('/').filter(p => p && p !== '.');
+    if (!parts.length || parts.includes('..')) throw new Error(`${rel} is not a path inside the mod folder`);
+    return payload.modFiles + [id, ...parts].map(encodeURIComponent).join('/');
+  };
   const filesApi = (id: string) => Object.freeze({
     read: (rel: string): Promise<string> => bridge.readFile(id, rel),
-    import: async (rel: string): Promise<any> => importSource(`${await bridge.readFile(id, rel)}\n//# sourceURL=anywhere-mods/${id}/${rel}`),
+    url: (rel: string): string => fileUrl(id, rel),
+    import: (rel: string): Promise<any> => importUrl(fileUrl(id, rel)),
   });
 
   const apis = new Map<string, any>();
@@ -177,44 +176,34 @@ export function start(payload: Payload, bridgeKey: string) {
     let api = apis.get(s.id);
     if (api) return api;
     const id = s.id;
-    const invokeMod = (modId: string, name: string, ...args: unknown[]) => bridge.invoke(`mod:${modId}:${name}`, ...args);
-    if (s.api === 'legacy') {
-      api = {
-        id,
-        loader: pageGlobal,
-        log: (...a: unknown[]) => bridge.log(id, formatArgs(a)),
-        invoke: (name: string, ...args: unknown[]) => invokeMod(id, name, ...args),
-        send: (name: string, ...args: unknown[]) => bridge.send(`mod:${id}:${name}`, ...args),
-        invokeMod,
-        config: configApi(id),
-        mods: { get: modsApi.get, list: modsApi.list },
-        exports: {},
-      };
-      legacyApis[id] = legacyApis[id] || api;
-    } else {
-      const v1Api: PageApi = Object.freeze({
-        id,
-        version: s.version,
-        info: Object.freeze({ ...(s.info || {}) }),
-        loaderVersion: payload.version,
-        game: pageGlobal.game,
-        log: makeLog(id),
-        config: configApi(id),
-        hooks: hooks.forOwner(id),
-        files: filesApi(id),
-        ipc: Object.freeze({
-          invoke: (name: string, ...args: unknown[]) => invokeMod(id, name, ...args),
-          send: (name: string, ...args: unknown[]) => bridge.send(`mod:${id}:${name}`, ...args),
-          invokeMod,
-        }),
-        mods: modsApi,
-        exports: {},
-        experimental: Object.freeze({ get ui() { return ui?.helpers; } }),
-      });
-      api = v1Api;
-    }
+    const channel = (name: string) => {
+      if (typeof name !== 'string' || !name) throw new TypeError('ipc: channel name must be a non-empty string');
+      return `mod:${id}:${name}`;
+    };
+    api = Object.freeze({
+      id,
+      version: s.version,
+      info: Object.freeze({ ...(s.info || {}) }),
+      loaderVersion: payload.version,
+      game: pageGlobal.game,
+      log: makeLog(id),
+      config: configApi(id),
+      hooks: hooks.forOwner(id),
+      files: filesApi(id),
+      ipc: Object.freeze({
+        invoke: (name: string, ...args: unknown[]) => bridge.invoke(channel(name), ...args),
+        send: (name: string, ...args: unknown[]) => bridge.send(channel(name), ...args),
+        on: (name: string, fn: (...args: any[]) => void) => {
+          if (typeof fn !== 'function') throw new TypeError('ipc.on needs a function');
+          return bridge.on(channel(name), (...args: unknown[]) => {
+            try { callMod(id, `ipc:${name}`, () => fn(...args)); } catch (e) { bridge.log(id, `ipc listener "${name}" failed: ${errorMessage(e)}`, 'error'); }
+          });
+        },
+      }),
+      mods: modsApi,
+      experimental: Object.freeze({ get ui() { return ui?.helpers; } }),
+    } satisfies PageApi);
     apis.set(id, api);
-    exportsById.set(id, api.exports);
     return api;
   };
 
@@ -226,27 +215,24 @@ export function start(payload: Payload, bridgeKey: string) {
       continue;
     }
     const api = apiFor(s);
-    let returned: unknown;
+    // An async body lets a script await at the top, and its result is the mod's exports.
+    let run: (api: PageApi) => Promise<unknown>;
     try {
-      const run = new Function('api', `${s.code}\n//# sourceURL=anywhere-mods/${s.id}/${s.label}`);
-      returned = callMod(s.id, `script:${s.label}`, () => run(api));
+      run = new AsyncFunction('api', `${s.code}\n//# sourceURL=anywhere-mods/${s.id}/${s.label}`) as typeof run;
     } catch (e) {
       console.error(`[modloader] ${s.id}/${s.label} failed`, e);
       fail(s.id, `${s.label} failed: ${errorMessage(e)}`, e);
       continue;
     }
-    if (isThenable(returned)) {
-      Promise.resolve(returned).then(
-        v => {
-          if (v && typeof v === 'object') exportsById.set(s.id, v);
-          done(s.id);
-        },
-        e => fail(s.id, `${s.label} failed: ${errorMessage(e)}`, e),
-      );
-    } else {
-      if (returned && typeof returned === 'object') exportsById.set(s.id, returned);
-      else if (s.api === 'legacy') exportsById.set(s.id, api.exports);
-      done(s.id);
-    }
+    callMod(s.id, `script:${s.label}`, () => run(api)).then(
+      v => {
+        if (v && typeof v === 'object') exportsById.set(s.id, v);
+        done(s.id);
+      },
+      e => {
+        console.error(`[modloader] ${s.id}/${s.label} failed`, e);
+        fail(s.id, `${s.label} failed: ${errorMessage(e)}`, e);
+      },
+    );
   }
 }

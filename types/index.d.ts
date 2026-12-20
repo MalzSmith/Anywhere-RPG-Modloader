@@ -20,7 +20,7 @@ export interface ModInfo {
   description?: string;
   /** The mod's own version, e.g. "1.4.0". Other mods can require a range of it. */
   version?: string;
-  /** The loader versions this mod works with, e.g. "^1.0". Present: the mod gets the 1.x API. Absent: the deprecated 0.x API. */
+  /** The loader versions this mod works with, e.g. "^1.0". The mod is skipped, with a problem shown, on other versions. */
   loader?: string;
   /** Mods that must load first. A plain id, or an object with a version range; optional ones only affect order. */
   requires?: (string | { id: string; version?: string; optional?: boolean })[];
@@ -50,13 +50,12 @@ export interface GameInfo {
 
 /**
  * How a hook combines its handlers:
- * - action:  every handler is called; nothing is returned.
+ * - action:  every handler is called; their results are returned as one array (a handler may return an item,
+ *            a list of items, or nothing: undefined, null and false are left out).
  * - filter:  the first argument is passed through every handler; a handler returns the new value (undefined keeps it).
- * - first:   the first handler result that is not null/undefined wins.
- * - collect: all results are returned as an array; a handler returning an array adds all its items.
  * - around:  each handler gets (next, ...args) and decides whether and how to call the original.
  */
-export type HookType = 'action' | 'filter' | 'first' | 'collect' | 'around';
+export type HookType = 'action' | 'filter' | 'around';
 
 export interface HandlerOptions {
   /** Higher runs first (outermost for around/middleware). Default 0. */
@@ -133,7 +132,7 @@ export interface ModSummary { id: string; title: string; version?: string; statu
 export interface Mods {
   /** Another mod's exports, or null if it is not loaded (or has not got that far). */
   get(id: string): any;
-  /** Resolves with a mod's exports once it has started; rejects if it failed. */
+  /** Resolves with a mod's exports once it has started, or with null if it is not loaded (absent, disabled, or without code in this process); rejects if it failed. */
   ready(id: string): Promise<any>;
   has(id: string): boolean;
   list(): ModSummary[];
@@ -174,7 +173,16 @@ export interface PatchGroup {
   onChange(fn: (status: GroupStatus, reason?: string) => void): void;
 }
 
-export interface PatchStatus { owner: string; name: string; status: GroupStatus; reason?: string; files: string[]; provides: string[] }
+export interface PatchStatus {
+  owner: string;
+  name: string;
+  status: GroupStatus;
+  reason?: string;
+  /** Set when the group applies to the unmodified file but not after these groups of other mods: they change the same code. */
+  conflicts?: { owner: string; name: string }[];
+  files: string[];
+  provides: string[];
+}
 
 /**
  * Patches to the game's own files, applied in memory as the game loads them. A group is
@@ -185,7 +193,7 @@ export interface Patch {
   group(name: string, spec: PatchGroupSpec): PatchGroup;
   /**
    * JavaScript source that calls a page hook from patched code, e.g.
-   * replace: 'return [' + api.patch.hookExpr('collect', 'my.lines', 'item') + ']'.
+   * replace: 'return ' + api.patch.hookExpr('filter', 'my.lines', '[]', 'item').
    * The arguments are expressions as source text. Without the loader's page runtime the
    * expression acts as if the hook had no handlers.
    */
@@ -195,14 +203,21 @@ export interface Patch {
 
 export type IpcMiddleware = (event: any, args: any[], next: (args?: any[]) => any) => any;
 
+/** Messages between the two halves of a mod use the mod's own channels; the game's channels can only be wrapped. */
 export interface MainIpc {
-  /** Handles mod:<id>:<name>, invoked from the page with api.ipc.invoke(name). */
+  /** Answers api.ipc.invoke(name) from the mod's page script. */
   handle(name: string, fn: (event: any, ...args: any[]) => any): () => void;
+  /** Receives api.ipc.send(name) from the mod's page script. */
   on(name: string, fn: (event: any, ...args: any[]) => void): () => void;
-  /** Middleware around one of the game's ipcMain.handle channels. Call next(args) to continue. */
-  wrapHandle(channel: string, middleware: IpcMiddleware, options?: HandlerOptions): () => void;
-  /** Middleware around one of the game's ipcMain.on channels. */
-  wrapOn(channel: string, middleware: IpcMiddleware, options?: HandlerOptions): () => void;
+  /** Sends to the mod's page script in every game page (api.ipc.on(name) there). */
+  send(name: string, ...args: unknown[]): void;
+  /**
+   * Middleware around one of the game's channels (ipcMain.handle or ipcMain.on). Call
+   * next(args) to continue, or return a reply without calling it. A middleware that throws
+   * is logged and skipped; if it threw after next(), the game's result is kept and next is
+   * never run twice. The highest priority is outermost: it sees what the page receives.
+   */
+  wrap(channel: string, middleware: IpcMiddleware, options?: HandlerOptions): () => void;
 }
 
 export interface MainApi {
@@ -231,8 +246,6 @@ export interface MainApi {
   readonly mods: Mods;
   /** 'ready': Electron's app is ready (runs at once if it already is). 'quit': the app is quitting. */
   on(event: 'ready' | 'quit', fn: () => unknown): void;
-  /** Exports seen by other mods, unless register/start return an object. */
-  readonly exports: Record<string, any>;
   /** Raw Electron. Not covered by any compatibility promise. */
   readonly unsafe: { readonly electron: any };
   /** Features being tried out; may change in any minor version. */
@@ -245,20 +258,23 @@ export interface MainApi {
  */
 export interface MainMod {
   /** Runs synchronously, in dependency order, before the game creates its window: register patches, hooks and IPC here. */
-  register?(api: MainApi): object | void;
-  /** Runs after every register, once the mods this one requires have started. May be async; must finish within 10 s. Its result becomes the exports. */
+  register?(api: MainApi): void;
+  /** Runs after every register, once the mods this one requires have started. May be async; must finish within 10 s. The object it returns is what other mods get from api.mods. */
   start?(api: MainApi): unknown;
 }
 
 // ---------------------------------------------------------------------------------------
-// Page (renderer.js runs as the body of a function with `api` in scope)
+// Page (renderer.js runs as the body of an async function with `api` in scope: it may use
+// await, and the object it returns is what other mods get from api.mods)
 // ---------------------------------------------------------------------------------------
 
 export interface PageIpc {
   /** Calls the mod's own api.ipc.handle(name) in the main process. */
   invoke(name: string, ...args: unknown[]): Promise<any>;
+  /** Sends to the mod's own api.ipc.on(name) in the main process. */
   send(name: string, ...args: unknown[]): void;
-  invokeMod(modId: string, name: string, ...args: unknown[]): Promise<any>;
+  /** Receives api.ipc.send(name) from the mod's main process half. */
+  on(name: string, fn: (...args: any[]) => void): () => void;
 }
 
 export interface PageApi {
@@ -268,17 +284,22 @@ export interface PageApi {
   readonly loaderVersion: string;
   readonly game: GameInfo;
   readonly log: Log;
-  readonly config: Config & { ready: Promise<unknown> };
+  readonly config: Config;
   readonly hooks: Hooks;
   /** The mod's own files. Paths are relative to the mod folder and cannot leave it. */
   readonly files: {
     read(path: string): Promise<string>;
-    /** Imports one of the mod's ES modules (load features lazily, when first needed). The module cannot import other files by relative path; pass what it needs in. */
+    /**
+     * A URL the game page can load the file from: for an image, audio, a stylesheet, or a module
+     * the game's own code imports. Files are served while the mod is loaded, so modules can
+     * import each other by relative path.
+     */
+    url(path: string): string;
+    /** Imports one of the mod's ES modules, the same as `import(api.files.url(path))`. */
     import(path: string): Promise<any>;
   };
   readonly ipc: PageIpc;
   readonly mods: Mods;
-  readonly exports: Record<string, any>;
   readonly experimental: {
     /** DOM helpers of the Mod options window: h, withTip, openModal, closeModal, ensureStyle, isOpen. */
     readonly ui: Readonly<Record<string, (...args: any[]) => any>> | undefined;
@@ -289,14 +310,8 @@ export interface PageApi {
 export interface PageGlobal {
   readonly version: string;
   readonly game: GameInfo;
-  readonly hooks: {
-    action(name: string, ...args: any[]): void;
-    filter<T>(name: string, value: T, ...args: any[]): T;
-    first(name: string, ...args: any[]): any;
-    collect(name: string, ...args: any[]): any[];
-    around(name: string, original: (...args: any[]) => any, ...args: any[]): any;
-    status(name: string): HookStatus;
-  };
+  /** Patched game code calls hooks through code made by api.patch.hookExpr, not directly. */
+  readonly hooks: { status(name: string): HookStatus };
   openModOptions(modId?: string): void;
   closeModOptions(): void;
 }

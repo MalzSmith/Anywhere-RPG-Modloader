@@ -25,3 +25,26 @@ test('the menu gets a Mod options button that opens tabs and shows problems foun
   assert.equal(page.document.querySelector('.ml-backdrop'), null);
 });
 
+
+test('problems pop up after load with a copyable report', async t => {
+  const h = await boot(t, {
+    bundle: 'x()',
+    mods: { m: v1({ title: 'My Mod' }, { 'main.js': `module.exports = api => api.patch.group('g', { edits: [{ find: 'gone', replace: '' }] });` }) },
+  });
+  await h.fetch(h.loader.game.bundle);
+  const page = await h.openPage({ problemsDelay: 0 });
+  await page.tick(50);
+  const modal = page.document.querySelector('.ml-modal');
+  assert.equal(modal?.getAttribute('aria-label'), 'Mod problems');
+  assert.match(modal.textContent, /My Mod: patch "g" did not apply/);
+  let copied = null;
+  Object.defineProperty(page.window.navigator, 'clipboard', { value: { writeText: async text => { copied = text; } } });
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Copy report').click();
+  await page.tick(10);
+  const report = JSON.parse(copied);
+  assert.equal(report.loader, h.loader.version);
+  assert.equal(report.patches[0].status, 'failed');
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'OK').click();
+  assert.equal(page.document.querySelector('.ml-backdrop'), null);
+
+});

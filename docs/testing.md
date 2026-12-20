@@ -12,8 +12,9 @@ runs the real, built loader and real mods without the game:
 Nothing reaches the network and nothing outside the temporary folder is written.
 
 To use it for your own mods, add the loader repository as a development dependency
-(`npm install --save-dev <path or git URL>`, which also builds it) and run your tests with
-Node's built-in test runner (`node --test`).
+(`npm install --save-dev <path or git URL>`, which also builds it), or import
+`testkit/index.mjs` from a built loader checkout by path. Run the tests with Node's built-in
+test runner (`node --test`, which finds `*.test.mjs` files by itself).
 
 ```js
 import { test } from 'node:test';
@@ -42,6 +43,8 @@ Useful pieces:
 | `h.invoke(channel, ...args)` | call it the way the page does |
 | `h.openPage({ menu, runBundle })` | a page; `menu` adds a main menu for the Mod options button |
 | `h.status()` | problems, patch group results, hooks, mods |
+| `h.exports(id)` | a mod's main-process exports (`page.eval` reaches page state) |
+| `h.setConfig(id, key, value)`, `h.runAction(id, key)` | change a setting or press an action button, as the Mod options window does |
 | `h.log()` | `modloader.log` |
 | `checkSyntax(text)` | is a patched bundle still valid JavaScript (`node --check`, nothing runs) |
 | `findGameDir()` | the game's `resources/app`, from `ANYWHERE_GAME_DIR` or the Steam default |
@@ -58,7 +61,11 @@ that your patches still fit the current game build, which is what breaks after a
 - `test/compat`: your installed game and installed mods (copied); skipped when the game is not
   found. Run alone with `npm run test:compat`.
 
+Values made inside the page (arrays, objects) belong to jsdom's realm and fail
+`assert.deepStrictEqual` against Node values; compare `JSON.parse(page.eval('JSON.stringify(...)'))`.
+
 Limits: jsdom is not Chromium (no layout, no `import()`, so `api.files.import` runs modules in
-Node), and the fake Electron covers what the loader uses. The game's own code is only run in
+Node from the mod folder; no `localStorage` on the game's `file://` page, so the Mod problems
+window shows every time), and the fake Electron covers what the loader uses. The game's own code is only run in
 the page when you ask for it (`runBundle`), and running the real bundle in jsdom is not
 supported.
