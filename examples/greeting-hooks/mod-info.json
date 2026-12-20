@@ -1,0 +1,7 @@
+{
+  "$schema": "../../schema/mod-info.schema.json",
+  "title": "Greeting hooks",
+  "description": "Example provider: patches the game's greeting function once and offers a page hook other mods can add lines to.",
+  "version": "1.0.0",
+  "loader": "^0.4 || ^1.0"
+}

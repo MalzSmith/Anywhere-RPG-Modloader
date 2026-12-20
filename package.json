@@ -1,0 +1,40 @@
+{
+  "name": "anywhere-rpg-modloader",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Mod loader for Anywhere RPG",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "types": "types/index.d.ts",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p examples/jsconfig.json && tsc -p testkit/jsconfig.json",
+    "test": "node scripts/build.mjs && node --test \"test/**/*.test.mjs\"",
+    "test:unit": "node --test \"test/unit/*.test.mjs\"",
+    "test:compat": "node scripts/build.mjs && node --test \"test/compat/*.test.mjs\"",
+    "api:check": "node scripts/api-lock.mjs",
+    "api:lock": "node scripts/api-lock.mjs --update",
+    "check": "npm run typecheck && npm test && npm run api:check",
+    "release": "node scripts/build.mjs && node scripts/release.mjs",
+    "prepare": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts"
+    },
+    "./testkit": {
+      "types": "./testkit/index.d.ts",
+      "default": "./testkit/index.mjs"
+    }
+  }
+}

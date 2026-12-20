@@ -1,0 +1,34 @@
+name: ci
+# Checks every push and pull request, and attaches the built zip to the run as a test build.
+# Releases are made with the release workflow.
+on:
+  push:
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Version
+        shell: bash
+        run: echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)-dev.${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - run: npm run check
+      - run: npm run release
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: test-build-${{ env.MODLOADER_VERSION }}
+          path: release/*.zip

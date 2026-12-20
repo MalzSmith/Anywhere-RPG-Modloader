@@ -1,0 +1,35 @@
+name: release
+# Actions -> release -> Run workflow. Releases the newest commit of main as the next version:
+# MAJOR.MINOR from package.json, PATCH counted up from the existing tags (scripts/next-version.mjs).
+on:
+  workflow_dispatch:
+concurrency:
+  group: release
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Version
+        run: echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)" >> "$GITHUB_ENV"
+      - run: npm run check
+      - run: npm run release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$MODLOADER_VERSION"
+          series="## ${MODLOADER_VERSION%.*}"
+          notes=$(awk -v v="$series" 'index($0, v)==1{f=1;next} /^## /{f=0} f' CHANGELOG.md)
+          git tag "$tag" && git push origin "$tag"
+          gh release create "$tag" release/*.zip --title "$tag" --notes "${notes:-See CHANGELOG.md}" --target "$(git rev-parse HEAD)"

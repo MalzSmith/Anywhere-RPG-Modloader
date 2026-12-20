@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "checkJs": false, "allowJs": true, "noEmit": true, "strict": true, "target": "es2022", "module": "nodenext", "types": ["node"], "skipLibCheck": true, "maxNodeModuleJsDepth": 0 },
+  "include": ["index.d.ts"]
+}
