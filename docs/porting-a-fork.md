@@ -37,6 +37,26 @@ Move edits into one group per feature (`api.patch.group('scene-feed', ...)`), so
 update only turns off what it actually broke. Each group shows up separately in Mod options
 and in `modloader-compat.json`.
 
+Things that go wrong when a split is done by hand or by a script, and how to check for them:
+
+- **A change spans several edits.** One edit opens a bracket and the next closes it; put in
+  different groups, turning one mod off leaves a syntax error. Every combination you allow
+  must still parse (`checkSyntax` from the test kit).
+- **A variable crosses groups.** An edit declares a local (`const total = ...`) that an edit
+  in another group uses. That parses fine and throws a `ReferenceError` only when the code
+  runs. Run a scope analysis (for example `eslint-scope`) on the result with each mod turned
+  off, and compare the names that are used but never declared with those of the stock bundle.
+- **Anchors stop being unique.** An anchor that was unique in the fork's order of edits can
+  match twice once some edits live in other groups. Groups apply in load order (a mod's
+  dependencies first), so make each anchor unique in the text it will meet at that point.
+- **Code appended in one block.** Forks often add their new functions as one long block.
+  Split it per top-level statement, and let the shared group insert a placeholder comment
+  where each mod's statement goes; each mod then replaces its own placeholder, which keeps
+  the original order.
+
+With all mods enabled, the result should be byte for byte the fork's bundle; the test kit's
+`fetch()` gives you the patched text to compare.
+
 ## Step 3: survive updates
 
 Literal anchors contain minified names, which change with each build. Suppose an edit
