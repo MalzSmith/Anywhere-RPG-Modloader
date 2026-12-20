@@ -24,7 +24,8 @@ jobs:
       - run: npm ci
       - name: Version
         shell: bash
-        run: echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)-dev.${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+        # Build metadata, not a pre-release tag: "1.0.0-dev" would not satisfy mods asking for ^1.0.
+        run: echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)+dev.${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - name: Check
         shell: bash
         run: |
