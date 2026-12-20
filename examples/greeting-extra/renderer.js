@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // @ts-check
 /// <reference path="../page-api.d.ts" />
 

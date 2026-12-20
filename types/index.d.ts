@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Anywhere RPG mod loader: the public mod API, version 1.
  *

@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // CI sets MODLOADER_VERSION to the release's full version (see scripts/next-version.mjs).
 const version = process.env.MODLOADER_VERSION || JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
-const files = [['modloader.js', 'dist/modloader.js'], ['steamworks.js', 'dist/steamworks.js'], ['README.md', 'README.md'], ['LICENSE', 'LICENSE'], ['LICENSE-EXCEPTION.md', 'LICENSE-EXCEPTION.md']];
+const files = [['modloader.js', 'dist/modloader.js'], ['steamworks.js', 'dist/steamworks.js'], ['README.md', 'README.md'], ['LICENSE', 'LICENSE'], ['LICENSE-EXCEPTION.md', 'LICENSE-EXCEPTION.md'], ['LICENSE.MIT', 'LICENSE.MIT']];
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;

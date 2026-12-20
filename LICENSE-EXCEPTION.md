@@ -24,6 +24,9 @@ The "Mod Interface" means: the files `types/index.d.ts` and `schema/mod-info.sch
 the test kit; the objects, hooks and IPC channels that the Mod Loader provides to Mods; and
 the patching facilities through which Mods change the game's code as it loads.
 
+The files in `types/`, `schema/`, `testkit/` and `examples/` are also available under the
+MIT license (`LICENSE.MIT`).
+
 This exception does not change the license of the Mod Loader itself: the Mod Loader, and
 any modified version of it, remain under the GNU Affero General Public License. If you
 modify the Mod Loader, you may extend this exception to your version, but you are not

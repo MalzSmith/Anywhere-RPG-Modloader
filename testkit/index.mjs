@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // Headless test kit: runs the built loader and real mods against a fake Electron, a
 // temporary userData folder and a game folder (synthetic, or a real install read-only),
 // with game pages simulated in jsdom. Nothing here starts the game or reaches the network.

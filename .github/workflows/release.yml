@@ -11,18 +11,27 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - name: Version
         run: echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)" >> "$GITHUB_ENV"
-      - run: npm run check
+      - name: Check
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run check 2>&1 | tee check.log || {
+            # One annotation (GitHub keeps only a few per step), so the summary page shows the failure.
+            msg=$(grep -E -A12 '^(✖|error|api-lock:)|error TS' check.log | head -100 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=npm run check failed::$msg"
+            exit 1
+          }
       - run: npm run release
       - name: Publish
         env:

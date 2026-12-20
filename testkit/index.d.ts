@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /** Files of a mod or game folder: path relative to the folder -> text, Buffer, or a value written as JSON. */
 export type Files = Record<string, string | Buffer | object>;
 

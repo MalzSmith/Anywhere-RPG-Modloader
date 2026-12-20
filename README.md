@@ -70,11 +70,11 @@ for how the code is laid out.
 
 Copyright (C) 2026 MalzSmith
 
-This program is free software: you can redistribute it and/or modify it under the terms of
-the GNU Affero General Public License as published by the Free Software Foundation, either version
-3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
-
-**Mods can use any license.** [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md) grants an
-additional permission: mods that use the loader through its mod API (and the game itself)
-are not covered by the AGPL, so mod authors choose their own license, open or closed.
-Changes to the loader itself stay under the AGPL.
+- **The loader** is licensed under the GNU Affero General Public License, version 3 or
+  (at your option) any later version ([LICENSE](LICENSE)). Changes to the loader itself
+  stay open.
+- **Mods can use any license**, open or closed. [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)
+  is an additional permission under the AGPL that says so for mods that use the loader
+  through its mod API, and for the game itself.
+- **The mod API files are also MIT** ([LICENSE.MIT](LICENSE.MIT)), so mod projects can copy
+  and depend on them freely: `types/`, `schema/`, `testkit/` and `examples/`.
