@@ -226,7 +226,8 @@ export function installConfigUi(ctx) {
 
     panel.replaceChildren(
       h('h2', { class: 'ml-mod-title', text: mod.title || mod.id }),
-      mod.description ? h('p', { class: 'ml-mod-desc', text: mod.description }) : null,
+      // replaceChildren would print a null as the text "null".
+      ...(mod.description ? [h('p', { class: 'ml-mod-desc', text: mod.description })] : []),
       bannerSlot,
       ...body,
       h('div', { class: 'ml-panel-foot' },

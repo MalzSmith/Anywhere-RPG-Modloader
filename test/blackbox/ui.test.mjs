@@ -19,6 +19,7 @@ test('the menu gets a Mod options button that opens tabs and shows problems foun
   await page.tick(30);
   assert.equal(page.document.querySelector('.ml-tab').textContent, 'My Mod');
   assert.equal(page.document.querySelector('.ml-row .ml-label span').textContent, 'Enabled');
+  assert.doesNotMatch(page.document.querySelector('.ml-modal').textContent, /null|undefined/, 'a mod without a description shows none');
   assert.match(page.document.querySelector('.ml-problems').textContent, /My Mod: patch "g" did not apply/);
   page.window.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Escape' }));
   assert.equal(page.document.querySelector('.ml-backdrop'), null);

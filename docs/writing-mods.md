@@ -139,6 +139,12 @@ api.ipc.wrapHandle('readConfigAsset', async (event, args, next) => {
 }, { priority: 0 });
 ```
 
+A middleware that throws is treated as a bug: it is logged and skipped, and the call goes on
+as if it were not there, so one broken mod cannot break the game's IPC. To refuse a call on
+purpose, return a reply the game understands as a failure instead of calling `next`. For
+the fetch channels that is what the game's own code returns when a service is down, such
+as `{ status: 503, contentType: 'application/json', body }`.
+
 A mod's own channels: `api.ipc.handle(name, fn)` in main, `api.ipc.invoke(name, ...)` in
 the page.
 
