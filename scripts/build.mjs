@@ -32,7 +32,7 @@ await build({
   target: 'node20',
   external: ['electron'],
   charset: 'utf8',
-  banner: { js: `'use strict';\n// Anywhere RPG mod loader ${version}. AGPL-3.0-or-later. Built file; the sources are in src/.` },
+  banner: { js: `'use strict';\n// Anywhere RPG mod loader ${version}. AGPL-3.0-or-later with the mod exception (LICENSE-EXCEPTION.md). Built file; the sources are in src/.` },
   define: { __VERSION__: JSON.stringify(version), __PAGE_RUNTIME__: JSON.stringify(pageRuntime) },
 });
 

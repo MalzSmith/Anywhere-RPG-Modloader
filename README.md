@@ -73,3 +73,8 @@ Copyright (C) 2026 MalzSmith
 This program is free software: you can redistribute it and/or modify it under the terms of
 the GNU Affero General Public License as published by the Free Software Foundation, either version
 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+**Mods can use any license.** [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md) grants an
+additional permission: mods that use the loader through its mod API (and the game itself)
+are not covered by the AGPL, so mod authors choose their own license, open or closed.
+Changes to the loader itself stay under the AGPL.
