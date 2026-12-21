@@ -7,10 +7,8 @@ Bug reports, ideas and pull requests are welcome.
 By submitting a contribution (a pull request, patch or other code), you agree that it is
 licensed under the same terms as the files it changes or adds:
 
-- in the loader: the GNU Affero General Public License, version 3 or (at your option) any
-  later version, **together with the additional permissions in
-  [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)**, which you grant as a copyright holder of
-  your contribution;
+- in the loader: the GNU Lesser General Public License, version 3 or (at your option) any
+  later version ([LICENSE](LICENSE));
 - in `types/`, `schema/`, `testkit/` and `examples/`: additionally the MIT license
   ([LICENSE.MIT](LICENSE.MIT)).
 

@@ -73,14 +73,12 @@ for how the code is laid out.
 
 Copyright (C) 2026 MalzSmith
 
-- **The loader** is licensed under the GNU Affero General Public License, version 3 or
-  (at your option) any later version ([LICENSE](LICENSE)). Changes to the loader itself
-  stay open.
-- **Mods can use any license**, open or closed. [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)
-  is an additional permission under the AGPL that says so for mods that use the loader
-  through its mod API, and for the game itself.
+- **The loader** is licensed under the GNU Lesser General Public License, version 3 or
+  (at your option) any later version ([LICENSE](LICENSE), which builds on the GNU General
+  Public License in [LICENSE.GPL](LICENSE.GPL)). Changes to the loader itself stay open.
+- **Mods can use any license**, open or closed: the LGPL lets software that uses the loader
+  through its mod API have its own terms.
 - **The mod API files are also MIT** ([LICENSE.MIT](LICENSE.MIT)), so mod projects can copy
   and depend on them freely: `types/`, `schema/`, `testkit/` and `examples/`.
 
-Contributions are accepted under the same terms, mod exception included; see
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions are accepted under the same terms; see [CONTRIBUTING.md](CONTRIBUTING.md).

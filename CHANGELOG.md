@@ -3,6 +3,12 @@
 One section per release, with only what that release changes; it becomes the release notes.
 A release fails without a section for its version: `npm run next-version` prints the number.
 
+## 0.4.2
+
+- The loader is now licensed under the LGPL-3.0-or-later, a standard license that lets mods
+  use any license, in place of the AGPL with a custom mod exception. The mod API files stay
+  MIT as well.
+
 ## 0.4.1
 
 - A mod that fails, even after a `start()` timeout, is now removed completely: its `api`
