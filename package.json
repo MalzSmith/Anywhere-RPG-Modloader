@@ -10,6 +10,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "next-version": "node scripts/next-version.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p examples/jsconfig.json && tsc -p testkit/jsconfig.json",
     "test": "node scripts/build.mjs && node --test \"test/**/*.test.mjs\"",

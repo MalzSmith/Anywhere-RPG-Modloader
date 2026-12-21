@@ -58,7 +58,9 @@ npm run release      # release/anywhere-rpg-modloader-<version>.zip
 
 **Releasing:** in GitHub, open Actions → release → Run workflow. It runs every check on
 the newest commit of `main`, gives it the next version, tags it and publishes the zip as a
-GitHub release, with the changelog section as notes. Nobody types the version:
+GitHub release. Before releasing, add a section for that version to `CHANGELOG.md`
+(`npm run next-version` prints the number); it becomes the release notes, and the release
+fails without it. Nobody types the version:
 `MAJOR.MINOR` comes from `package.json`, and `PATCH` counts up by itself. Bump `MINOR` in
 `package.json` when you add to the mod API (CI fails if `types/index.d.ts` changed
 without it) and `MAJOR` for breaking changes; see [docs/versioning.md](docs/versioning.md).

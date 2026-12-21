@@ -1,6 +1,7 @@
 name: release
 # Actions -> release -> Run workflow. Releases the newest commit of main as the next version:
 # MAJOR.MINOR from package.json, PATCH counted up from the existing tags (scripts/next-version.mjs).
+# Fails unless CHANGELOG.md has a section for that version, which becomes the release notes.
 on:
   workflow_dispatch:
 permissions:
@@ -18,8 +19,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Version
-        run: echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)" >> "$GITHUB_ENV"
+      - name: Version and notes
+        run: |
+          node scripts/next-version.mjs --notes > release-notes.md
+          echo "MODLOADER_VERSION=$(node scripts/next-version.mjs)" >> "$GITHUB_ENV"
       - name: Check
         shell: bash
         run: |
@@ -36,7 +39,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$MODLOADER_VERSION"
-          series="## ${MODLOADER_VERSION%.*}"
-          notes=$(awk -v v="$series" 'index($0, v)==1{f=1;next} /^## /{f=0} f' CHANGELOG.md)
           git tag "$tag" && git push origin "$tag"
-          gh release create "$tag" release/*.zip --title "$tag" --notes "${notes:-See CHANGELOG.md}" --target "$(git rev-parse HEAD)"
+          gh release create "$tag" release/*.zip --title "$tag" --notes-file release-notes.md --target "$(git rev-parse HEAD)"

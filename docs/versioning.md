@@ -20,10 +20,15 @@ anything not in those files.
 Releases are made from GitHub (Actions → release → Run workflow), from the newest commit
 on `main`. `package.json` holds only the series (`1.2.0` means "the 1.2 series"); the
 release gets the next free patch number in that series from the git tags (`v1.2.0`,
-`v1.2.1`, ...), so nobody edits patch numbers and a version is never reused. To start a new series, change `package.json` to
-`1.3.0` (or `2.0.0`) in the commit that needs it, add a section to `CHANGELOG.md`, and
-run `npm run api:lock` if the API changed. CI refuses a series older than one already
-released.
+`v1.2.1`, ...), so nobody edits patch numbers and a version is never reused.
+`npm run next-version` prints the number the next release gets.
+
+Every release needs a section for its exact version in `CHANGELOG.md` (`## 1.2.1`), listing
+what that release changes; it becomes the release notes, and the release fails without it.
+
+To start a new series, change `package.json` to `1.3.0` (or `2.0.0`) in the commit that
+needs it, and run `npm run api:lock` if the API changed. CI refuses a series older than one
+already released.
 
 ## How it is enforced
 

@@ -2,6 +2,8 @@
 // which people bump on purpose (api:check forces it when the API changes); the patch
 // number counts releases within that series, from the git tags. Fails if the series is
 // older than one already released, so a version can never be reused or go backwards.
+// With --notes it prints that version's CHANGELOG.md section instead, and fails without
+// one, so every release has notes written for it.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -14,4 +16,16 @@ if (major < newest[0] || (major === newest[0] && minor < newest[1])) {
   process.exit(1);
 }
 const patch = Math.max(-1, ...tags.filter(t => t[0] === major && t[1] === minor).map(t => t[2])) + 1;
-console.log(`${major}.${minor}.${patch}`);
+const version = `${major}.${minor}.${patch}`;
+if (!process.argv.includes('--notes')) {
+  console.log(version);
+} else {
+  const changelog = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const section = changelog.split(/^## /m).find(s => s.split(/\s/, 1)[0] === version);
+  const notes = section?.slice(section.indexOf('\n') + 1).trim();
+  if (!notes) {
+    console.error(`CHANGELOG.md has no "## ${version}" section; add one with what this release changes`);
+    process.exit(1);
+  }
+  console.log(notes);
+}

@@ -1,9 +1,19 @@
 # Changelog
 
-One section per version series (`## 0.4` covers 0.4.0, 0.4.1, ...). The section's text is
-used as the release notes.
+One section per release, with only what that release changes; it becomes the release notes.
+A release fails without a section for its version: `npm run next-version` prints the number.
 
-## 0.4
+## 0.4.1
+
+- A mod that fails, even after a `start()` timeout, is now removed completely: its `api`
+  stops working, its own IPC channels and settings listeners are removed, and open game
+  pages drop its page part too.
+- A `mod-info.json` that is not valid JSON is reported as a problem, and the mod does not run.
+- `api.mods` works the same in the main process and the page: `get()` and `ready()` give
+  `null` until a mod has started and has exports; `has()` is true from the start.
+- Works on Node 22 again (for building the loader and the test kit).
+
+## 0.4.0
 
 First public release.
 
