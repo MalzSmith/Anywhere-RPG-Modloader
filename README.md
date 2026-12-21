@@ -81,3 +81,6 @@ Copyright (C) 2026 MalzSmith
   through its mod API, and for the game itself.
 - **The mod API files are also MIT** ([LICENSE.MIT](LICENSE.MIT)), so mod projects can copy
   and depend on them freely: `types/`, `schema/`, `testkit/` and `examples/`.
+
+Contributions are accepted under the same terms, mod exception included; see
+[CONTRIBUTING.md](CONTRIBUTING.md).
