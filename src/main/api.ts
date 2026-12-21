@@ -70,16 +70,8 @@ export function makeApi(ctx: LoaderContext, rec: ModRecord): MainApi {
       status: (name?: string) => ctx.patches.statusList().filter(s => s.owner === owner && (name === undefined || s.name === name)),
     }),
     ipc: Object.freeze({
-      handle(name: string, fn: (event: unknown, ...args: any[]) => unknown) {
-        const ch = ownChannel(owner, name);
-        ctx.ipc.original.handle(ch, fn);
-        return () => ctx.ipc.original.removeHandler(ch);
-      },
-      on(name: string, fn: (event: unknown, ...args: any[]) => void) {
-        const ch = ownChannel(owner, name);
-        ctx.ipc.original.on(ch, fn);
-        return () => { ctx.ipc.original.removeListener(ch, fn); };
-      },
+      handle: (name: string, fn: (event: unknown, ...args: any[]) => unknown) => ctx.ipc.own(owner, ownChannel(owner, name), 'handle', fn),
+      on: (name: string, fn: (event: unknown, ...args: any[]) => void) => ctx.ipc.own(owner, ownChannel(owner, name), 'on', fn),
       send: (name: string, ...args: unknown[]) => ctx.sendToPages(ownChannel(owner, name), args),
       wrap: (channel: string, mw: Middleware, options?: object) => ctx.ipc.wrap(owner, channel, mw, options),
     }),

@@ -16,6 +16,7 @@ type Fn = (...args: any[]) => any;
 export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
   const wraps = new Map<string, Entry[]>();
   const sorted = new Map<string, Entry[]>();
+  const owned = new Map<string, (() => void)[]>();
   let seq = 0;
 
   const original = {
@@ -79,7 +80,25 @@ export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
     };
   }
 
+  /** A mod's own handler or listener, removed again with the rest of what the mod registered. */
+  function own(owner: string, channel: string, kind: 'handle' | 'on', fn: Fn): () => void {
+    if (typeof fn !== 'function') throw new TypeError(`ipc.${kind} needs a function`);
+    if (kind === 'handle') original.handle(channel, fn);
+    else original.on(channel, fn);
+    let done = false;
+    const undo = () => {
+      if (done) return;
+      done = true;
+      if (kind === 'handle') original.removeHandler(channel);
+      else original.removeListener(channel, fn);
+    };
+    owned.set(owner, [...(owned.get(owner) || []), undo]);
+    return undo;
+  }
+
   function removeOwner(owner: string) {
+    for (const undo of owned.get(owner) || []) undo();
+    owned.delete(owner);
     for (const [channel, list] of wraps) {
       if (!list.some(e => e.owner === owner)) continue;
       wraps.set(channel, list.filter(e => e.owner !== owner));
@@ -87,7 +106,7 @@ export function patchIpcMain(ipcMain: any, log: Logger, callMod: CallMod) {
     }
   }
 
-  return { original, wrap, removeOwner };
+  return { original, wrap, own, removeOwner };
 }
 
 export type IpcPatch = ReturnType<typeof patchIpcMain>;

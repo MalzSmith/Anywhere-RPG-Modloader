@@ -44,6 +44,9 @@ export function initPreload(deps: PreloadDeps = {}): boolean {
     onHookAvailability: (cb: (name: string, available: boolean, reason?: string) => void) => {
       ipcRenderer.on(CH.hookAvailability, (_e: unknown, name: string, available: boolean, reason?: string) => cb(name, available, reason));
     },
+    onModFailed: (cb: (id: string, message: string) => void) => {
+      ipcRenderer.on(CH.modFailed, (_e: unknown, id: string, message: string) => cb(id, message));
+    },
     config: {
       list: () => ipcRenderer.invoke(CH.configList),
       define: (id: string, schema: unknown) => ipcRenderer.invoke(CH.configDefine, String(id), schema),

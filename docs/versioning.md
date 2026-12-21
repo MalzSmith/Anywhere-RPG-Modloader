@@ -2,7 +2,8 @@
 
 The loader follows semantic versioning, and the promise is about the mod API. Before 1.0,
 the second number plays the role of the major version: 0.4.x releases only fix things,
-and 0.5 may change the API.
+and 0.5 may change the API. 1.0 makes the 0.4 API stable, so a 1.x loader also loads mods
+that declare `"loader": "^0.4"`.
 
 - **Patch** (1.0.x): fixes only.
 - **Minor** (1.x.0): additions only. A mod written for 1.2 runs on every later 1.x.

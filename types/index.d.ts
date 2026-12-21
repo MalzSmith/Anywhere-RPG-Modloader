@@ -20,7 +20,7 @@ export interface ModInfo {
   description?: string;
   /** The mod's own version, e.g. "1.4.0". Other mods can require a range of it. */
   version?: string;
-  /** The loader versions this mod works with, e.g. "^1.0". The mod is skipped, with a problem shown, on other versions. */
+  /** The loader versions this mod works with, e.g. "^0.4". The mod is skipped, with a problem shown, on other versions. */
   loader?: string;
   /** Mods that must load first. A plain id, or an object with a version range; optional ones only affect order. */
   requires?: (string | { id: string; version?: string; optional?: boolean })[];
@@ -130,10 +130,11 @@ export interface Config {
 export interface ModSummary { id: string; title: string; version?: string; status: string; loaded: boolean; error?: string }
 
 export interface Mods {
-  /** Another mod's exports, or null if it is not loaded (or has not got that far). */
+  /** Another mod's exports once it has started; null if it is not loaded, has not started yet, failed, or exports nothing. */
   get(id: string): any;
-  /** Resolves with a mod's exports once it has started, or with null if it is not loaded (absent, disabled, or without code in this process); rejects if it failed. */
+  /** Resolves with a mod's exports once it has started, or with null if it is not loaded (absent, disabled, or without code in this process) or exports nothing; rejects if it failed. */
   ready(id: string): Promise<any>;
+  /** True if the mod is loaded and has not failed, even before it has started, so register() can check for optional mods. */
   has(id: string): boolean;
   list(): ModSummary[];
 }

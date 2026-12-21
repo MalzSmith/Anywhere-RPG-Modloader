@@ -43,12 +43,15 @@ module-level state. Each piece has one owner that mutates it:
 |---|---|---|
 | mod records (status, exports) | `main/index.ts` | the register/start lifecycle and `fail()` |
 | hooks (definitions, handlers, availability) | `shared/hooks.ts` | `define`/`on` (mods), `removeOwner`/`setAvailable` (loader) |
-| IPC middleware | `main/ipc.ts` | `wrap` (mods), `removeOwner` (loader) |
+| IPC middleware and mods' own channels | `main/ipc.ts` | `wrap`/`own` (mods), `removeOwner` (loader) |
 | patch groups and their status | `main/patches.ts` | `group` (mods), file requests, `disableOwner` |
 | settings | `main/config.ts` | `set`/`reset` (mods and the options window) |
 
-When a mod fails, `fail()` removes everything it registered (hooks, middleware, pending patch
-groups) in one place, so a failed mod can never act half-loaded.
+When a mod fails, `fail()` removes everything it registered (hooks, middleware, its own IPC
+channels, settings listeners, pending patch groups) in one place and tells open pages, which
+drop the mod's page half the same way. Code of the mod that is still running (a timer, a
+`start()` that never finished) cannot be stopped, but every function of its `api` now throws,
+so it cannot register anything new. That way a failed mod can never act half-loaded.
 
 ## The page
 

@@ -11,6 +11,7 @@ export const CH = {
   hookAvailability: 'modloader:hook-availability',
   readFile: 'modloader:read-file',
   pageProblem: 'modloader:page-problem',
+  modFailed: 'modloader:mod-failed',
 } as const;
 
 export const MOD_CHANNEL_PREFIX = 'mod:';

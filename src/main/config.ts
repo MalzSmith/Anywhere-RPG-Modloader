@@ -154,7 +154,12 @@ export function createConfigStore(opts: {
     }));
   }
 
-  return { define, set, reset, action, apiFor, list, snapshot };
+  function removeOwner(id: string) {
+    const s = states.get(id);
+    if (s) s.listeners = [];
+  }
+
+  return { define, set, reset, action, apiFor, list, snapshot, removeOwner };
 }
 
 export type ConfigStore = ReturnType<typeof createConfigStore>;

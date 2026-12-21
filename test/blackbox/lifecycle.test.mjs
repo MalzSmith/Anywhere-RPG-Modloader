@@ -37,11 +37,18 @@ test('exports and mods.ready across mods', async t => {
   assert.match(h.log(), /\[app\] sum=5/);
 });
 
-test('a start() that never finishes times out; its dependents are skipped and its hooks removed', async t => {
+test('a start() that never finishes times out; its dependents are skipped and everything it registered removed', async t => {
   const h = await boot(t, {
     startTimeout: 100,
     mods: {
-      slow: v1({}, { 'main.js': `module.exports = { register(api) { api.ipc.wrap('game:x', (e, a, next) => 'hijacked'); }, start() { return new Promise(() => {}); } };` }),
+      slow: v1({}, { 'main.js': `module.exports = {
+        register(api) { api.ipc.wrap('game:x', (e, a, next) => 'hijacked'); api.ipc.handle('ping', () => 'pong'); },
+        start(api) {
+          // Still running after the timeout: it must not be able to take over a channel then.
+          setTimeout(() => { try { api.ipc.wrap('game:x', () => 'late'); } catch (e) { globalThis.__slowLate = e.message; } }, 150);
+          return new Promise(() => {});
+        },
+      };` }),
       dependent: v1({ requires: ['slow'] }, { 'main.js': `module.exports = { start(api) { api.log('should not start'); } };` }),
     },
   });
@@ -49,6 +56,36 @@ test('a start() that never finishes times out; its dependents are skipped and it
   assert.deepEqual(problemsOf(h), ['slow: start failed: start() did not finish within 0.1 s', 'dependent: needs: slow (failed to load)']);
   assert.doesNotMatch(h.log(), /should not start/);
   assert.equal(await h.invoke('game:x'), 'game', 'the failed mod\'s middleware is gone');
+  await assert.rejects(h.invoke('mod:slow:ping'), /No handler/, 'its own channels are gone');
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(globalThis.__slowLate, 'slow failed to load, so its api no longer works');
+  assert.equal(await h.invoke('game:x'), 'game');
+});
+
+test('a mod-info.json that is not valid JSON is a problem, and the mod does not run', async t => {
+  const h = await boot(t, { mods: { broken: { 'mod-info.json': '{ "loader": "^9.0", ', 'main.js': `module.exports = api => api.log('ran anyway');` } } });
+  assert.match(problemsOf(h)[0], /^broken: mod-info\.json is not valid JSON/);
+  assert.doesNotMatch(h.log(), /ran anyway/);
+});
+
+test('api.mods: has() is true from register on; get() and ready() give null until there are exports', async t => {
+  const h = await boot(t, {
+    mods: {
+      lib: v1({}, { 'main.js': `module.exports = { async start() { await new Promise(r => setTimeout(r, 20)); return { n: 1 }; } };` }),
+      quiet: v1({}, { 'main.js': `module.exports = { start() {} };` }),
+      pageOnly: v1({}, { 'renderer.js': `return { page: true };` }),
+      app: v1({ requires: [{ id: 'lib', optional: true }] }, { 'main.js': `module.exports = {
+        register(api) { api.log('register: has=' + api.mods.has('lib') + ' get=' + JSON.stringify(api.mods.get('lib'))); },
+        async start(api) {
+          api.log('start: ready=' + JSON.stringify(await api.mods.ready('lib')) + ' quiet=' + JSON.stringify(await api.mods.ready('quiet'))
+            + ' pageOnly=' + JSON.stringify(await api.mods.ready('pageOnly')) + ' absent=' + JSON.stringify(await api.mods.ready('absent')) + ' has(absent)=' + api.mods.has('absent'));
+        },
+      };` }),
+    },
+  });
+  assert.deepEqual(problemsOf(h), []);
+  assert.match(h.log(), /register: has=true get=null/);
+  assert.match(h.log(), /start: ready=\{"n":1\} quiet=null pageOnly=null absent=null has\(absent\)=false/);
 });
 
 test('a register() that throws fails only that mod, and dependents are skipped', async t => {

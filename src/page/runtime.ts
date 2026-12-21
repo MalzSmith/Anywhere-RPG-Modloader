@@ -1,6 +1,7 @@
 import { callDirect, type CallMod } from '../shared/call.ts';
 import { createHookRegistry, type HookType } from '../shared/hooks.ts';
 import { errorMessage, formatArgs } from '../shared/format.ts';
+import { revocable } from '../shared/revoke.ts';
 import type { PageApi } from '../../types/index';
 import { installConfigUi, type ConfigState, type UiHandle } from './ui.js';
 
@@ -99,7 +100,7 @@ export function start(payload: Payload, bridgeKey: string) {
   }
 
   const modsApi = Object.freeze({
-    get: (id: string) => (failed.has(id) ? null : exportsById.has(id) ? exportsById.get(id) : null),
+    get: (id: string) => (failed.has(id) ? null : exportsById.get(id) ?? null),
     ready: (id: string) => readyById.get(id)?.promise ?? Promise.resolve(null),
     has: (id: string) => readyById.has(id) && !failed.has(id),
     list: () => (payload.mods || []).map(m => ({ ...m, loaded: m.loaded && !failed.has(m.id) })),
@@ -135,20 +136,26 @@ export function start(payload: Payload, bridgeKey: string) {
     bridge.log('loader', `options UI failed: ${(e as Error)?.stack || e}`, 'error');
   }
 
-  const fail = (id: string, message: string, error?: unknown) => {
+  // fromMain: the main process already reported and logged it.
+  const fail = (id: string, message: string, error?: unknown, fromMain = false) => {
     if (failed.has(id)) return;
     failed.add(id);
-    hooks.removeOwner(id, `${id} failed in the page`);
-    bridge.problem(id, message);
-    bridge.log(id, error ? `${message}: ${(error as Error)?.stack || error}` : message, 'error');
+    hooks.removeOwner(id, `${id} failed`);
+    Object.assign(state(id), { listeners: [], actions: new Map() });
+    if (!fromMain) {
+      bridge.problem(id, message);
+      bridge.log(id, error ? `${message}: ${(error as Error)?.stack || error}` : message, 'error');
+    }
     readyById.get(id)?.reject(new Error(`${id} failed in the page: ${message}`));
     // Scripts run before their dependencies finish, so a dependency failing later takes its dependents down too.
     for (const [dep, reqs] of Object.entries(payload.requires)) if (reqs.includes(id)) fail(dep, `needs: ${id} (failed to load)`);
   };
+  bridge.onModFailed((id: string, message: string) => fail(id, message, undefined, true));
+
   const done = (id: string) => {
     const left = (pending.get(id) || 1) - 1;
     pending.set(id, left);
-    if (left === 0 && !failed.has(id)) readyById.get(id)?.resolve(exportsById.get(id));
+    if (left === 0 && !failed.has(id)) readyById.get(id)?.resolve(exportsById.get(id) ?? null);
   };
 
   const makeLog = (id: string) => {
@@ -196,6 +203,7 @@ export function start(payload: Payload, bridgeKey: string) {
         on: (name: string, fn: (...args: any[]) => void) => {
           if (typeof fn !== 'function') throw new TypeError('ipc.on needs a function');
           return bridge.on(channel(name), (...args: unknown[]) => {
+            if (failed.has(id)) return;
             try { callMod(id, `ipc:${name}`, () => fn(...args)); } catch (e) { bridge.log(id, `ipc listener "${name}" failed: ${errorMessage(e)}`, 'error'); }
           });
         },
@@ -203,6 +211,7 @@ export function start(payload: Payload, bridgeKey: string) {
       mods: modsApi,
       experimental: Object.freeze({ get ui() { return ui?.helpers; } }),
     } satisfies PageApi);
+    api = revocable(api, () => { if (failed.has(id)) throw new Error(`${id} failed to load, so its api no longer works`); });
     apis.set(id, api);
     return api;
   };

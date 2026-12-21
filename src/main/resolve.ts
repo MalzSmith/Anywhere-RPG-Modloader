@@ -1,4 +1,4 @@
-import { satisfies } from '../shared/semver.ts';
+import { parseVersion, satisfies } from '../shared/semver.ts';
 import type { Manifest } from './manifest.ts';
 
 export interface Problem { id: string; title: string; message: string }
@@ -9,6 +9,13 @@ export interface Problem { id: string; title: string; message: string }
  * requiring a content pack is as valid as requiring a code mod. Anything unresolvable is
  * skipped with a reason instead of being half-loaded.
  */
+// 1.0 is the 0.4 API made stable, so mods written for 0.4 run on any 1.x loader.
+const LAST_04 = `0.4.${Number.MAX_SAFE_INTEGER}`;
+
+export function loaderFits(version: string, range: string): boolean {
+  return satisfies(version, range) || (parseVersion(version)?.major === 1 && satisfies(LAST_04, range));
+}
+
 export function resolveLoadOrder(input: {
   enabled: string[];
   manifests: Map<string, Manifest>;
@@ -36,7 +43,7 @@ export function resolveLoadOrder(input: {
       return false;
     }
     if (m.errors.length) return fail(m, m.errors.join('; '));
-    if (m.loaderRange && !satisfies(input.loaderVersion, m.loaderRange)) {
+    if (m.loaderRange && !loaderFits(input.loaderVersion, m.loaderRange)) {
       return fail(m, `needs mod loader ${m.loaderRange}, this is ${input.loaderVersion}`);
     }
     state.set(id, 'visiting');

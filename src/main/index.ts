@@ -6,6 +6,7 @@ import { CH, DEFAULT_START_TIMEOUT, PRELOAD_ID } from '../constants.ts';
 import { callDirect, type CallMod } from '../shared/call.ts';
 import { errorMessage, isThenable } from '../shared/format.ts';
 import { createHookRegistry } from '../shared/hooks.ts';
+import { revocable } from '../shared/revoke.ts';
 import { VERSION } from '../version.ts';
 import { makeApi, type LoaderContext } from './api.ts';
 import { createCompatReport, detectGame, type GameInfo } from './compat.ts';
@@ -93,7 +94,6 @@ function codeStamp(dir: string | undefined): string {
 function withTimeout<T>(p: PromiseLike<T>, ms: number, what: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`${what} did not finish within ${ms / 1000} s`)), ms);
-    (t as { unref?: () => void }).unref?.();
     Promise.resolve(p).then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
   });
 }
@@ -190,7 +190,9 @@ export function initMain(options: InitOptions = {}) {
     // Whatever a failed mod hooked into is taken out again, so it cannot act half-loaded.
     hooks.removeOwner(rec.id, `${rec.id} failed to load`);
     ipc.removeOwner(rec.id);
+    config.removeOwner(rec.id);
     patches.disableOwner(rec.id, `${rec.id} failed to load`);
+    ctx.sendToPages(CH.modFailed, [rec.id, message]);
     rec.rejectReady(new Error(`${rec.id} failed to load: ${message}`));
   }
 
@@ -210,7 +212,7 @@ export function initMain(options: InitOptions = {}) {
   const modsApi = Object.freeze({
     get: (id: string) => {
       const rec = records.get(id);
-      return rec && rec.status !== 'failed' ? rec.exports : null;
+      return rec?.status === 'started' ? rec.exports : null;
     },
     // An absent mod is not an error: optional dependencies are the common case.
     ready: (id: string) => records.get(id)?.ready ?? Promise.resolve(null),
@@ -269,7 +271,7 @@ export function initMain(options: InitOptions = {}) {
     let rejectReady!: (e: unknown) => void;
     const ready = new Promise<unknown>((res, rej) => { resolveReady = res; rejectReady = rej; });
     ready.catch(() => {});
-    const rec: ModRecord = { manifest: m, id: m.id, status: 'registered', exports: {}, started: Promise.resolve(), ready, resolveReady, rejectReady };
+    const rec: ModRecord = { manifest: m, id: m.id, status: 'registered', exports: null, started: Promise.resolve(), ready, resolveReady, rejectReady };
     records.set(m.id, rec);
     loaded.push(rec);
 
@@ -278,7 +280,7 @@ export function initMain(options: InitOptions = {}) {
       fail(rec, `needs: ${brokenDep.id} (failed to load)`);
       continue;
     }
-    rec.api = makeApi(ctx, rec);
+    rec.api = revocable(makeApi(ctx, rec), () => { if (rec.status === 'failed') throw new Error(`${rec.id} failed to load, so its api no longer works`); });
 
     if (m.rendererFile) {
       try { ctx.injectRenderer(m.id, fs.readFileSync(m.rendererFile, 'utf8'), path.basename(m.rendererFile)); }

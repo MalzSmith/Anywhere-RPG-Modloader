@@ -19,8 +19,17 @@ export interface Manifest {
 
 const MAIN_CANDIDATES = ['main.js', 'main.mjs', 'main.cjs'];
 
-function readJson(file: string): unknown {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+// A missing mod-info.json is allowed; one that cannot be read must not run the mod without its declared limits.
+function readInfo(file: string, errors: string[]): Record<string, unknown> {
+  if (!fs.existsSync(file)) return {};
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    errors.push('mod-info.json must contain a JSON object');
+  } catch (e) {
+    errors.push(`mod-info.json is not valid JSON: ${(e as Error).message}`);
+  }
+  return {};
 }
 
 function entry(dir: string, declared: unknown, candidates: string[], errors: string[], field: string): string | undefined {
@@ -65,9 +74,8 @@ export function readManifest(modsDir: string, id: string): Manifest | null {
   if (id !== path.basename(id) || id === '.' || id === '..') return null;
   const dir = path.join(modsDir, id);
   if (!fs.existsSync(dir)) return null;
-  const raw = readJson(path.join(dir, 'mod-info.json'));
-  const info = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const errors: string[] = [];
+  const info = readInfo(path.join(dir, 'mod-info.json'), errors);
   let loaderRange: string | undefined;
   if (info.loader !== undefined) {
     if (typeof info.loader === 'string' && validRange(info.loader)) loaderRange = info.loader;

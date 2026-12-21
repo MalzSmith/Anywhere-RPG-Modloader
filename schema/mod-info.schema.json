@@ -7,7 +7,7 @@
     "title": { "type": "string", "description": "Shown in the game's mod list and the Mod options window." },
     "description": { "type": "string" },
     "version": { "type": "string", "pattern": "^v?\\d+(\\.\\d+){0,2}(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$", "description": "This mod's version. Other mods can require a range of it." },
-    "loader": { "type": "string", "description": "Mod loader versions this mod works with, e.g. \"^1.0\". Without it the mod gets the deprecated 0.x API." },
+    "loader": { "type": "string", "description": "Mod loader versions this mod works with, e.g. \"^0.4\". Without it the mod loads on every loader version." },
     "requires": {
       "type": "array",
       "description": "Mods that must be enabled and load first.",

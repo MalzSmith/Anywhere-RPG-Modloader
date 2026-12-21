@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createHarness } from '../../testkit/index.mjs';
 import { boot, v1 } from './helpers.mjs';
 
 // A stand-in for the game: a tooltip function the provider patches to call a page hook.
@@ -135,4 +136,26 @@ test('mods.ready resolves with null for a mod that is not loaded, and with expor
   await page.tick(30);
   assert.deepEqual(JSON.parse(page.eval('JSON.stringify(window.got)')), [{ n: 1 }, null, true, false]);
   assert.deepEqual(h.exports('lib'), { main: true });
+});
+
+test('when a mod fails in the main process after the page loaded, the page drops it too', async t => {
+  const h = await createHarness({
+    bundle: BUNDLE,
+    startTimeout: 200,
+    mods: {
+      provider,
+      slow: v1({ requires: ['provider'] }, {
+        'main.js': `module.exports = { start() { return new Promise(() => {}); } };`,
+        'renderer.js': `api.hooks.on('tooltip.lines', () => 'from slow');
+          window.lateCall = () => { try { api.hooks.on('tooltip.lines', () => 'late'); return 'worked'; } catch (e) { return e.message; } };`,
+      }),
+    },
+  });
+  t.after(() => h.close());
+  h.electron.app._setReady();
+  const page = await h.openPage({ runBundle: true });
+  assert.equal(page.eval('JSON.stringify(tooltipLines({ name: "Sword" }))'), '["Sword","from slow"]');
+  await h.settled();
+  assert.equal(page.eval('JSON.stringify(tooltipLines({ name: "Sword" }))'), '["Sword"]');
+  assert.equal(page.eval('lateCall()'), 'slow failed to load, so its api no longer works');
 });
