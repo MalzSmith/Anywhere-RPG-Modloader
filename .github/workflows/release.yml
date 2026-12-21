@@ -3,8 +3,6 @@ name: release
 # MAJOR.MINOR from package.json, PATCH counted up from the existing tags (scripts/next-version.mjs).
 on:
   workflow_dispatch:
-concurrency:
-  group: release
 permissions:
   contents: write
 jobs:
