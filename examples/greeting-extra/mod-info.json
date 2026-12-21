@@ -3,6 +3,6 @@
   "title": "Greeting extra",
   "description": "Example consumer: adds a configurable line through the greeting.lines hook.",
   "version": "1.0.0",
-  "loader": "^0.4 || ^1.0",
+  "loader": "^0.4",
   "requires": [{ "id": "greeting-hooks", "version": "^1.0" }]
 }

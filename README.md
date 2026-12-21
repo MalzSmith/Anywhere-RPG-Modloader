@@ -39,8 +39,7 @@ Mods run with the same rights as the game: only install mods you trust.
 - [Porting a modified game bundle](docs/porting-a-fork.md): turning a modpack that ships a
   replaced game file into a loader mod, with `tools/fork-to-mod.mjs`.
 - [Testing without the game](docs/testing.md): the headless test kit.
-- [Versioning and compatibility](docs/versioning.md): what 1.x promises.
-- [Moving a 0.x mod to 1.0](docs/migrating.md).
+- [Versioning and compatibility](docs/versioning.md): what each version promises.
 - [`types/index.d.ts`](types/index.d.ts) is the complete API, and
   [`examples/`](examples/) has a working provider/consumer pair.
 

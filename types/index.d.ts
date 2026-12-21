@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
- * Anywhere RPG mod loader: the public mod API, version 1.
+ * Anywhere RPG mod loader: the public mod API.
  *
- * This file is the contract. Everything declared here keeps working for every 1.x loader:
- * minor versions only add to it, and a breaking change waits for 2.0. Anything not declared
- * here (and everything under `unsafe` and `experimental`) is not covered.
+ * This file is the contract: within a version series, releases only fix or add to it (see
+ * docs/versioning.md). Anything not declared here (and everything under `unsafe` and
+ * `experimental`) is not covered.
  *
  * Use it from plain JavaScript with a JSDoc type:
  *   /** @param {import('anywhere-rpg-modloader').MainApi} api *\/

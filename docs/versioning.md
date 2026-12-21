@@ -1,9 +1,8 @@
 # Versioning and compatibility
 
-0.4 is the release candidate of the 1.0 API described here; it becomes 1.0 without API
-changes. Until then, declare `"loader": "^0.4 || ^1.0"`.
-
-The loader follows semantic versioning, and the promise is about the mod API:
+The loader follows semantic versioning, and the promise is about the mod API. Before 1.0,
+the second number plays the role of the major version: 0.4.x releases only fix things,
+and 0.5 may change the API.
 
 - **Patch** (1.0.x): fixes only.
 - **Minor** (1.x.0): additions only. A mod written for 1.2 runs on every later 1.x.

@@ -33,14 +33,13 @@ players never need it.
   "title": "My mod",
   "description": "Shown in the game's mod list.",
   "version": "1.0.0",
-  "loader": "^0.4 || ^1.0",
+  "loader": "^0.4",
   "requires": ["some-lib", { "id": "tooltip-hooks", "version": "^2.1" }, { "id": "nice-to-have", "optional": true }]
 }
 ```
 
-- `loader` is the range of loader versions the mod works with. Loader 0.4 is the release
-  candidate of the 1.0 API described here, so declare `"^0.4 || ^1.0"` until 1.0 is out,
-  then `"^1.0"`.
+- `loader` is the range of loader versions the mod works with. `"^0.4"` means any 0.4.x;
+  see [versioning](versioning.md).
 - `requires` lists mods that must be enabled and load first, by id, optionally with a
   version range. Optional ones only affect order. Data-only mods can be required too.
 - `main` / `renderer` override the entry file names (default `main.js`/`main.mjs`/`main.cjs`
